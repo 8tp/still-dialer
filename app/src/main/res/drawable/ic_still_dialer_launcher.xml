@@ -1,0 +1,30 @@
+<!-- Monochrome launcher icon: serif lowercase 'd' inside a hairline ring. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#000000"
+        android:pathData="M0,0h108v108h-108z" />
+    <!-- Outer ring. -->
+    <path
+        android:strokeColor="#ECEBE7"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M54,54 m-30,0 a30,30 0 1,0 60,0 a30,30 0 1,0 -60,0" />
+    <!-- Lowercase serif d: vertical stem on the right, bowl on the left. -->
+    <path
+        android:strokeColor="#ECEBE7"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M64,36 L64,72" />
+    <path
+        android:strokeColor="#ECEBE7"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M64,52 c-4,-4 -10,-5 -15,-3 c-7,3 -10,11 -7,18 c3,7 11,9 17,5 c2,-1 4,-3 5,-5" />
+</vector>

@@ -1,0 +1,8 @@
+<!-- App strings. Keep names short and quiet, like the rest of the still family. -->
+<resources>
+    <string name="app_name">Still Dialer</string>
+    <string name="incoming_channel_name">incoming</string>
+    <string name="incoming_channel_description">heads-up for ringing calls</string>
+    <string name="ongoing_channel_name">ongoing</string>
+    <string name="ongoing_channel_description">sticky badge while a call is active</string>
+</resources>
