@@ -56,7 +56,7 @@ class ContactsRepository(private val context: Context) {
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY,
                 ContactsContract.CommonDataKinds.Phone.NUMBER,
             )
-            val out = LinkedHashMap<String, ContactMatch>(MAX_RESULTS)
+            val out = ContactMatchAccumulator(MAX_RESULTS)
             runCatching {
                 context.contentResolver.query(
                     uri,
@@ -65,17 +65,33 @@ class ContactsRepository(private val context: Context) {
                     null,
                     "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY} ASC",
                 )?.use { cursor ->
-                    while (cursor.moveToNext() && out.size < MAX_RESULTS) {
-                        val name = cursor.getString(0)?.takeIf { it.isNotBlank() } ?: continue
-                        val number = cursor.getString(1)?.takeIf { it.isNotBlank() } ?: continue
-                        // Dedup by raw number — same contact on three SIMs would
-                        // otherwise occupy three slots.
-                        if (out.containsKey(number)) continue
-                        out[number] = ContactMatch(displayName = name, number = number)
+                    while (cursor.moveToNext() && !out.isFull) {
+                        out.add(
+                            displayName = cursor.getString(0),
+                            number = cursor.getString(1),
+                        )
                     }
                 }
             }
-            out.values.toList()
+            out.toList()
         }
     }
+}
+
+internal class ContactMatchAccumulator(private val maxResults: Int = MAX_RESULTS) {
+    private val matches = LinkedHashMap<String, ContactMatch>(maxResults)
+
+    val isFull: Boolean
+        get() = matches.size >= maxResults
+
+    fun add(displayName: String?, number: String?) {
+        if (isFull) return
+        val cleanName = displayName?.trim()?.takeIf { it.isNotBlank() } ?: return
+        val cleanNumber = number?.trim()?.takeIf { it.isNotBlank() } ?: return
+        val key = NumberNormalizer.normalize(cleanNumber) ?: cleanNumber
+        if (matches.containsKey(key)) return
+        matches[key] = ContactMatch(displayName = cleanName, number = cleanNumber)
+    }
+
+    fun toList(): List<ContactMatch> = matches.values.toList()
 }
