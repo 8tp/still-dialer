@@ -142,6 +142,8 @@ class StillInCallService : InCallService() {
             isMuted = current?.isMuted == true,
             audioRoute = current?.audioRoute ?: 0,
             supportedRoutes = current?.supportedRoutes ?: 0,
+            bluetoothEndpoints = current?.bluetoothEndpoints ?: emptyList(),
+            currentBluetoothName = current?.currentBluetoothName,
         )
         CallStateRepository.onPrimaryCall(call, snapshot)
 
