@@ -29,12 +29,13 @@ import android.telecom.InCallService
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import java.util.Collections
 import java.util.IdentityHashMap
+import java.util.LinkedHashMap
 
 class StillInCallService : InCallService() {
 
-    private val trackedCalls: MutableSet<Call> = Collections.newSetFromMap(IdentityHashMap())
+    private val trackedCalls: LinkedHashMap<Call, Long> = LinkedHashMap()
+    private var arrivalCounter: Long = 0L
     private val activeStartedAtMs = IdentityHashMap<Call, Long>()
     private var foreground: Call? = null
 
@@ -61,7 +62,9 @@ class StillInCallService : InCallService() {
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
-        trackedCalls.add(call)
+        if (!trackedCalls.containsKey(call)) {
+            trackedCalls[call] = arrivalCounter++
+        }
         call.registerCallback(callback)
         republish()
         launchActivity()
@@ -69,7 +72,7 @@ class StillInCallService : InCallService() {
 
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
-        if (!trackedCalls.remove(call)) return
+        if (trackedCalls.remove(call) == null) return
         call.unregisterCallback(callback)
         activeStartedAtMs.remove(call)
         if (foreground === call) foreground = null
@@ -87,15 +90,16 @@ class StillInCallService : InCallService() {
     }
 
     // Pre-API-34 audio-state callback. Telecom on API 26-33 calls this; on API 34+ it
-    // calls the three CallEndpoint callbacks below instead. We override both so the
-    // app is correct on every supported OS without duplicating state logic — each
-    // path forwards to the repository, which holds the legacy ROUTE_* bitmask shape
-    // InCallScreen reads.
+    // calls the three CallEndpoint callbacks below instead, but still fires this for
+    // legacy compatibility. To avoid a double mute update per toggle on API 34+, we
+    // route mute through onMuteStateChanged exclusively on that path and let this
+    // callback own only route / supported-routes.
     @Deprecated("CallEndpoint API replaces this on API 34+ — see onCallEndpointChanged")
     override fun onCallAudioStateChanged(audioState: CallAudioState) {
         @Suppress("DEPRECATION")
         super.onCallAudioStateChanged(audioState)
-        CallStateRepository.mergeAudioState(audioState)
+        val includeMute = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        CallStateRepository.mergeAudioState(audioState, includeMute = includeMute)
     }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
@@ -117,7 +121,11 @@ class StillInCallService : InCallService() {
     }
 
     private fun republish() {
-        val call = chooseVisibleCall(trackedCalls, foreground) { mapState(currentState(it)) }
+        val call = chooseVisibleCall(
+            trackedCalls.keys,
+            foreground,
+            arrivalOf = { trackedCalls[it] ?: Long.MAX_VALUE },
+        ) { mapState(currentState(it)) }
             ?: return
         foreground = call
         val rawState = currentState(call)
@@ -241,16 +249,20 @@ internal fun visibleCallRank(state: InCallState): Int = when (state) {
 internal fun <T : Any> chooseVisibleCall(
     calls: Iterable<T>,
     current: T?,
+    arrivalOf: (T) -> Long = { 0L },
     stateOf: (T) -> InCallState,
 ): T? {
     var best: T? = null
     var bestScore = Int.MIN_VALUE
+    var bestArrival = Long.MAX_VALUE
     for (call in calls) {
         val currentBias = if (current != null && call === current) 1 else 0
         val score = visibleCallRank(stateOf(call)) * 2 + currentBias
-        if (score > bestScore) {
+        val arrival = arrivalOf(call)
+        if (score > bestScore || (score == bestScore && arrival < bestArrival)) {
             best = call
             bestScore = score
+            bestArrival = arrival
         }
     }
     return best

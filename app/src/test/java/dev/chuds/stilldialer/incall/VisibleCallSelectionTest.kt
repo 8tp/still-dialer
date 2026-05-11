@@ -44,4 +44,25 @@ class VisibleCallSelectionTest {
 
         assertSame(connecting, selected)
     }
+
+    @Test
+    fun simultaneous_ringing_calls_pick_earliest_arrival_across_iteration_orders() {
+        val first = FakeCall("first", InCallState.Ringing)
+        val second = FakeCall("second", InCallState.Ringing)
+        val arrival = mapOf(first to 0L, second to 1L)
+
+        val forward = chooseVisibleCall(
+            listOf(first, second),
+            current = null,
+            arrivalOf = { arrival.getValue(it) },
+        ) { it.state }
+        val reversed = chooseVisibleCall(
+            listOf(second, first),
+            current = null,
+            arrivalOf = { arrival.getValue(it) },
+        ) { it.state }
+
+        assertSame(first, forward)
+        assertSame(first, reversed)
+    }
 }
