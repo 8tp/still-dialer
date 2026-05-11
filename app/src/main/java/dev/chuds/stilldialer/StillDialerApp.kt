@@ -221,21 +221,7 @@ fun StillDialerApp(
                 val parsed = withContext(Dispatchers.IO) {
                     activityContext.contentResolver.openInputStream(uri)?.use { stream ->
                         val text = stream.bufferedReader().readText()
-                        text.lineSequence()
-                            .map { it.trim() }
-                            .filter { it.isNotEmpty() && !it.startsWith("#") }
-                            .mapNotNull { line ->
-                                val parts = line.split(Regex("\\s+"), limit = 2)
-                                val pattern = parts[0].takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                                val action = parts.getOrNull(1)?.lowercase()?.trim()
-                                ScreeningRule(
-                                    pattern = pattern,
-                                    action = if (action == "reject") {
-                                        dev.chuds.stilldialer.data.ScreeningAction.Reject
-                                    } else dev.chuds.stilldialer.data.ScreeningAction.Silence,
-                                )
-                            }
-                            .toList()
+                        dev.chuds.stilldialer.data.ScreeningRulesCodec.parsePlainText(text)
                     } ?: error("openInputStream returned null for $uri")
                 }
                 if (parsed.isNotEmpty()) {

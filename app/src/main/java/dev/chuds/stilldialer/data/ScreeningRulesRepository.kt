@@ -85,6 +85,17 @@ class ScreeningRulesRepository(context: Context) {
 
     private fun persist(values: List<ScreeningRule>) {
         _state.value = values
+        file.writeText(ScreeningRulesCodec.toJson(values))
+    }
+
+    private fun readDisk(): List<ScreeningRule> {
+        if (!file.exists()) return emptyList()
+        return ScreeningRulesCodec.parseJson(file.readText(), strict = false)
+    }
+}
+
+internal object ScreeningRulesCodec {
+    fun toJson(values: List<ScreeningRule>): String {
         val arr = JSONArray()
         values.forEach { rule ->
             val obj = JSONObject()
@@ -92,29 +103,67 @@ class ScreeningRulesRepository(context: Context) {
                 .put("action", rule.action.name.lowercase())
             arr.put(obj)
         }
-        val root = JSONObject().put("rules", arr)
-        file.writeText(root.toString(2))
+        return JSONObject().put("rules", arr).toString(2)
     }
 
-    private fun readDisk(): List<ScreeningRule> {
-        if (!file.exists()) return emptyList()
-        return runCatching {
-            val text = file.readText()
-            if (text.isBlank()) return@runCatching emptyList<ScreeningRule>()
+    fun parseJson(text: String, strict: Boolean = true): List<ScreeningRule> =
+        runCatching {
+            if (text.isBlank()) return emptyList()
             val arr = JSONObject(text).optJSONArray("rules") ?: JSONArray()
-            val out = ArrayList<ScreeningRule>(arr.length())
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val pattern = obj.optString("pattern").orEmpty().takeIf { it.isNotBlank() } ?: continue
-                val action = parseAction(obj.optString("action").orEmpty())
-                out += ScreeningRule(pattern, action)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i)
+                    if (obj == null) {
+                        if (strict) throw IllegalArgumentException("rule ${i + 1} is not an object")
+                        continue
+                    }
+                    val pattern = obj.optString("pattern").orEmpty().trim()
+                    if (pattern.isBlank()) {
+                        if (strict) throw IllegalArgumentException("rule ${i + 1} has no pattern")
+                        continue
+                    }
+                    val action = parseAction(obj.optString("action").orEmpty(), strict)
+                    validatePattern(pattern, i + 1, strict)
+                    add(ScreeningRule(pattern, action))
+                }
             }
-            out
-        }.getOrDefault(emptyList())
+        }.getOrElse { error ->
+            if (strict) {
+                throw IllegalArgumentException("screening rules file is invalid: ${error.message}", error)
+            }
+            emptyList()
+        }
+
+    fun parsePlainText(text: String): List<ScreeningRule> =
+        buildList {
+            text.lineSequence().forEachIndexed { index, raw ->
+                val line = raw.trim()
+                if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
+                val parts = line.split(Regex("\\s+"), limit = 2)
+                val pattern = parts[0].takeIf { it.isNotBlank() }
+                    ?: throw IllegalArgumentException("line ${index + 1} has no pattern")
+                val action = parseAction(parts.getOrNull(1).orEmpty(), strict = true)
+                validatePattern(pattern, index + 1, strict = true)
+                add(ScreeningRule(pattern, action))
+            }
+        }
+
+    private fun parseAction(raw: String, strict: Boolean): ScreeningAction {
+        val normalized = raw.lowercase().trim()
+        return when (normalized) {
+            "", "silence" -> ScreeningAction.Silence
+            "reject" -> ScreeningAction.Reject
+            else -> {
+                if (strict) throw IllegalArgumentException("unknown action '$raw'")
+                ScreeningAction.Silence
+            }
+        }
     }
 
-    private fun parseAction(raw: String): ScreeningAction = when (raw.lowercase().trim()) {
-        "reject" -> ScreeningAction.Reject
-        else -> ScreeningAction.Silence
+    private fun validatePattern(pattern: String, line: Int, strict: Boolean) {
+        if (!strict) return
+        runCatching { Regex(pattern) }.getOrElse { error ->
+            throw IllegalArgumentException("rule $line has invalid regex '$pattern': ${error.message}")
+        }
     }
 }

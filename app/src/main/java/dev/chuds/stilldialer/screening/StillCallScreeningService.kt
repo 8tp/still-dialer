@@ -30,9 +30,9 @@ package dev.chuds.stilldialer.screening
 
 import android.telecom.Call
 import android.telecom.CallScreeningService
-import android.telephony.PhoneNumberUtils
 import dev.chuds.stilldialer.data.BlockListRepository
 import dev.chuds.stilldialer.data.ContactNameResolver
+import dev.chuds.stilldialer.data.NumberNormalizer
 import dev.chuds.stilldialer.data.ScreeningAction
 import dev.chuds.stilldialer.data.ScreeningRule
 import dev.chuds.stilldialer.data.ScreeningRulesRepository
@@ -52,7 +52,7 @@ class StillCallScreeningService : CallScreeningService() {
 
     override fun onScreenCall(callDetails: Call.Details) {
         val handle = callDetails.handle?.schemeSpecificPart
-        val normalized = handle?.let { PhoneNumberUtils.normalizeNumber(it) }
+        val normalized = handle?.let { NumberNormalizer.normalize(it) }
 
         // Block list check first — it's the highest-confidence drop and a single hash lookup.
         // freshFromDisk reloads the on-disk JSON each call so adds from the BlockList editor

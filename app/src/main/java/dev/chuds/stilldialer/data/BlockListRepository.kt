@@ -15,7 +15,6 @@ package dev.chuds.stilldialer.data
  */
 
 import android.content.Context
-import android.telephony.PhoneNumberUtils
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -102,8 +101,6 @@ class BlockListRepository(context: Context) {
     }
 
     private fun normalize(raw: String): String? {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return null
-        return PhoneNumberUtils.normalizeNumber(trimmed) ?: trimmed
+        return NumberNormalizer.normalize(raw)
     }
 }
