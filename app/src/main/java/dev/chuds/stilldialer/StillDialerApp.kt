@@ -419,7 +419,14 @@ fun StillDialerApp(
                         StillAction(label = "block") {
                             if (entry.number.isNotBlank()) {
                                 scope.launch {
-                                    blockListRepository.add(entry.number)
+                                    val added = blockListRepository.add(entry.number)
+                                    if (!added) {
+                                        Toast.makeText(
+                                            activityContext,
+                                            "block failed",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
                                 }
                             }
                         },

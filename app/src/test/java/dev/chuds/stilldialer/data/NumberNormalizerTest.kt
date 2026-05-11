@@ -27,4 +27,12 @@ class NumberNormalizerTest {
         assertNull(NumberNormalizer.normalize(""))
         assertNull(NumberNormalizer.normalize("not a number"))
     }
+
+    @Test
+    fun rejects_embedded_prefixes_and_extensions() {
+        assertNull(NumberNormalizer.normalize("from:+15551234567"))
+        assertNull(NumberNormalizer.normalize("+15551234567;ext=8"))
+        assertNull(NumberNormalizer.normalize("555-123-4567x8"))
+        assertNull(NumberNormalizer.normalize("1+5551234567"))
+    }
 }
