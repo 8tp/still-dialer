@@ -4,6 +4,8 @@
 
 #### A monochrome, network-free dialer for Android.
 
+part of the [still](../STILL.md) family. the pact governs every line of code in this repo.
+
 <br>
 
 <img src="docs/screenshots/dialpad.png" width="150" alt="Dial pad — large monospace digits, lowercase call verb, contact matches above the keypad">&nbsp;<img src="docs/screenshots/calllog.png" width="150" alt="Call log — display name in serif, direction glyph and timestamp in mono caption">&nbsp;<img src="docs/screenshots/incall.png" width="150" alt="In-call surface — caller name, elapsed time, mute / keypad / speaker / hang up verbs">&nbsp;<img src="docs/screenshots/screening.png" width="150" alt="Screening rules — one pattern per line with tap-to-cycle silence / reject actions">&nbsp;<img src="docs/screenshots/settings.png" width="150" alt="Settings — font preset, time format, haptics, screening rules, blocked numbers, export call log">
