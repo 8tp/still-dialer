@@ -39,6 +39,7 @@ fun SettingsScreen(
     onToggleHaptics: () -> Unit,
     onOpenBlockList: () -> Unit,
     onOpenScreening: () -> Unit,
+    onExportCallLog: () -> Unit,
     onRequestDefault: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -113,6 +114,13 @@ fun SettingsScreen(
                     title = "blocked numbers",
                     subtitle = "manage the block list",
                     onClick = onOpenBlockList,
+                )
+                StillDivider()
+
+                StillMenuItem(
+                    title = "export call log",
+                    subtitle = "csv via saf",
+                    onClick = onExportCallLog,
                 )
             }
         }

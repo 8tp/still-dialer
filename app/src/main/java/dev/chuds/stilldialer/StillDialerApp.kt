@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,12 +36,14 @@ import dev.chuds.stilldialer.data.CallLogEntry
 import dev.chuds.stilldialer.data.CallLogRepository
 import dev.chuds.stilldialer.data.CallPlacer
 import dev.chuds.stilldialer.data.ContactNameResolver
+import dev.chuds.stilldialer.data.CsvExporter
 import dev.chuds.stilldialer.data.DialerRoleHelper
 import dev.chuds.stilldialer.data.DialerSettings
 import dev.chuds.stilldialer.data.FontPreset
 import dev.chuds.stilldialer.data.PreferencesRepository
 import dev.chuds.stilldialer.data.ScreeningRule
 import dev.chuds.stilldialer.data.ScreeningRulesRepository
+import dev.chuds.stilldialer.data.SimRepository
 import dev.chuds.stilldialer.ui.blocklist.BlockListScreen
 import dev.chuds.stilldialer.ui.calllog.CallLogScreen
 import dev.chuds.stilldialer.ui.components.StillAction
@@ -52,9 +56,11 @@ import dev.chuds.stilldialer.ui.theme.LocalHaptics
 import dev.chuds.stilldialer.ui.theme.LocalStillTypography
 import dev.chuds.stilldialer.ui.theme.StillColors
 import dev.chuds.stilldialer.ui.theme.stillTypographyFor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private sealed interface Route {
     data object DialPad : Route
@@ -123,6 +129,10 @@ fun StillDialerApp(
     var longPressedEntry by remember { mutableStateOf<CallLogEntry?>(null) }
     LaunchedEffect(route) { longPressedEntry = null }
 
+    // Multi-SIM picker: holds the pending number while the user picks a SIM.
+    // Cleared after they pick or dismiss. Single-SIM devices skip this entirely.
+    var pendingSimNumber by remember { mutableStateOf<String?>(null) }
+
     BackHandler(enabled = route !is Route.DialPad) {
         route = when (route) {
             Route.CallLog, Route.Settings -> Route.DialPad
@@ -156,6 +166,38 @@ fun StillDialerApp(
         isDefaultDialer = DialerRoleHelper.isDefault(activityContext)
     }
 
+    // SAF picker for the CSV export. CreateDocument lets the user choose any tree
+    // (default: Documents/) and overwrites if the file already exists. We pass the
+    // "still-dialer-YYYY-MM-DD.csv" name as the default; the user can rename inline.
+    // Both fetch() and the SAF write hop to Dispatchers.IO — the write goes through a
+    // binder-mediated DocumentsProvider call that can stall on slow storage.
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val outcome = runCatching {
+                val entries = callLogRepository.fetch()
+                val csv = CsvExporter.toCsv(entries)
+                withContext(Dispatchers.IO) {
+                    activityContext.contentResolver.openOutputStream(uri, "wt")?.use { stream ->
+                        stream.write(csv.toByteArray(Charsets.UTF_8))
+                    } ?: error("openOutputStream returned null for $uri")
+                }
+                entries.size
+            }
+            outcome.fold(
+                onSuccess = { count ->
+                    Toast.makeText(activityContext, "exported $count rows", Toast.LENGTH_SHORT).show()
+                },
+                onFailure = { t ->
+                    Log.w("StillDialer", "csv export failed", t)
+                    Toast.makeText(activityContext, "export failed", Toast.LENGTH_SHORT).show()
+                },
+            )
+        }
+    }
+
     // SAF picker for plaintext rule import. Format: one rule per line, optionally
     // "<pattern>  <action>" (whitespace-separated). Lines without an action default to
     // silence — the safer side for an opaque imported list. Comment lines (`#…`) and
@@ -165,32 +207,45 @@ fun StillDialerApp(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            runCatching {
-                activityContext.contentResolver.openInputStream(uri)?.use { stream ->
-                    val text = stream.bufferedReader().readText()
-                    val parsed = text.lineSequence()
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() && !it.startsWith("#") }
-                        .mapNotNull { line ->
-                            val parts = line.split(Regex("\\s+"), limit = 2)
-                            val pattern = parts[0].takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                            val action = parts.getOrNull(1)?.lowercase()?.trim()
-                            ScreeningRule(
-                                pattern = pattern,
-                                action = if (action == "reject") {
-                                    dev.chuds.stilldialer.data.ScreeningAction.Reject
-                                } else dev.chuds.stilldialer.data.ScreeningAction.Silence,
-                            )
-                        }
-                        .toList()
-                    if (parsed.isNotEmpty()) {
-                        screeningRulesRepository.replaceAll(
-                            (screeningRulesRepository.rules.value + parsed)
-                                .distinctBy { it.pattern to it.action },
-                        )
-                    }
+            val outcome = runCatching {
+                val parsed = withContext(Dispatchers.IO) {
+                    activityContext.contentResolver.openInputStream(uri)?.use { stream ->
+                        val text = stream.bufferedReader().readText()
+                        text.lineSequence()
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() && !it.startsWith("#") }
+                            .mapNotNull { line ->
+                                val parts = line.split(Regex("\\s+"), limit = 2)
+                                val pattern = parts[0].takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                                val action = parts.getOrNull(1)?.lowercase()?.trim()
+                                ScreeningRule(
+                                    pattern = pattern,
+                                    action = if (action == "reject") {
+                                        dev.chuds.stilldialer.data.ScreeningAction.Reject
+                                    } else dev.chuds.stilldialer.data.ScreeningAction.Silence,
+                                )
+                            }
+                            .toList()
+                    } ?: error("openInputStream returned null for $uri")
                 }
+                if (parsed.isNotEmpty()) {
+                    screeningRulesRepository.replaceAll(
+                        (screeningRulesRepository.rules.value + parsed)
+                            .distinctBy { it.pattern to it.action },
+                    )
+                }
+                parsed.size
             }
+            outcome.fold(
+                onSuccess = { count ->
+                    val msg = if (count == 0) "no rules found in file" else "imported $count rules"
+                    Toast.makeText(activityContext, msg, Toast.LENGTH_SHORT).show()
+                },
+                onFailure = { t ->
+                    Log.w("StillDialer", "rule import failed", t)
+                    Toast.makeText(activityContext, "import failed", Toast.LENGTH_SHORT).show()
+                },
+            )
         }
     }
 
@@ -223,7 +278,14 @@ fun StillDialerApp(
     }
 
     fun placeCall(number: String) {
-        CallPlacer.place(activityContext, number)
+        // Multi-SIM gate: if the device has more than one SIM-capable account, prompt.
+        // Single-SIM (or denied READ_PHONE_STATE) goes the unchanged direct path.
+        val sims = SimRepository.callableSims(activityContext)
+        if (sims.size > 1) {
+            pendingSimNumber = number
+        } else {
+            CallPlacer.place(activityContext, number)
+        }
     }
 
     fun voicemail() {
@@ -316,6 +378,10 @@ fun StillDialerApp(
                         },
                         onOpenBlockList = { route = Route.BlockList },
                         onOpenScreening = { route = Route.Screening },
+                        onExportCallLog = {
+                            val today = java.time.LocalDate.now().toString()
+                            exportLauncher.launch("still-dialer-$today.csv")
+                        },
                         onRequestDefault = ::requestRole,
                         onBack = { route = Route.DialPad },
                     )
@@ -360,6 +426,32 @@ fun StillDialerApp(
                     ),
                     onDismiss = { longPressedEntry = null },
                 )
+            }
+
+            // Multi-SIM picker. SimRepository.callableSims is a binder hop — cache it
+            // for the lifetime of the prompt rather than re-running on every recompose.
+            // If the count dropped to 0/1 since the dial press (SIM hot-swapped, or
+            // we entered this branch from a stale invocation), fall through to the
+            // single-SIM path so the call still goes out.
+            pendingSimNumber?.let { number ->
+                val sims = remember(number) { SimRepository.callableSims(activityContext) }
+                if (sims.size <= 1) {
+                    LaunchedEffect(number) {
+                        val handle = sims.firstOrNull()?.handle
+                        CallPlacer.place(activityContext, number, handle)
+                        pendingSimNumber = null
+                    }
+                } else {
+                    StillActionSheet(
+                        title = number,
+                        actions = sims.map { sim ->
+                            StillAction(label = sim.label) {
+                                CallPlacer.place(activityContext, number, sim.handle)
+                            }
+                        },
+                        onDismiss = { pendingSimNumber = null },
+                    )
+                }
             }
         }
     }
