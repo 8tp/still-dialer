@@ -46,34 +46,49 @@ data class ScreeningRule(
     val action: ScreeningAction,
 )
 
-class ScreeningRulesRepository(context: Context) {
+class ScreeningRulesRepository private constructor(
+    private val file: File,
+) {
 
-    private val file: File = File(context.applicationContext.filesDir, "screening-rules.json")
+    constructor(context: Context) : this(File(context.applicationContext.filesDir, "screening-rules.json"))
+    internal constructor(filesRoot: File, marker: Unit = Unit) : this(File(filesRoot, "screening-rules.json"))
+
+    private val diskLock = lockFor(file)
     private val _state = MutableStateFlow<List<ScreeningRule>>(emptyList())
     val rules: StateFlow<List<ScreeningRule>> = _state.asStateFlow()
 
     init {
-        // Off-main initial load: same rationale as BlockListRepository — Compose
-        // calls the constructor on the main thread, the file is tiny, but
-        // touching disk on the UI thread is the kind of pattern reviewers flag.
-        // Editor screens collect the StateFlow so a missed-by-one-frame initial
-        // population is invisible. CallScreeningService bypasses this path
-        // entirely with freshFromDisk() on each call.
-        Thread { _state.value = readDisk() }.start()
+        // Cheap, synchronous, and intentionally loaded before writes are allowed so a
+        // quick first edit/import cannot overwrite an existing on-disk rule list.
+        loadFromDisk()
     }
 
     suspend fun add(rule: ScreeningRule) = withContext(Dispatchers.IO) {
-        val updated = (_state.value + rule).distinctBy { it.pattern to it.action }
-        persist(updated)
+        synchronized(diskLock) {
+            val updated = (readDisk() + rule).distinctBy { it.pattern to it.action }
+            persistLocked(updated)
+        }
     }
 
     suspend fun remove(pattern: String) = withContext(Dispatchers.IO) {
-        val updated = _state.value.filterNot { it.pattern == pattern }
-        persist(updated)
+        synchronized(diskLock) {
+            val updated = readDisk().filterNot { it.pattern == pattern }
+            persistLocked(updated)
+        }
     }
 
     suspend fun replaceAll(rules: List<ScreeningRule>) = withContext(Dispatchers.IO) {
-        persist(rules)
+        synchronized(diskLock) {
+            persistLocked(rules)
+        }
+    }
+
+    suspend fun appendAll(rules: List<ScreeningRule>) = withContext(Dispatchers.IO) {
+        if (rules.isEmpty()) return@withContext
+        synchronized(diskLock) {
+            val updated = (readDisk() + rules).distinctBy { it.pattern to it.action }
+            persistLocked(updated)
+        }
     }
 
     /**
@@ -81,9 +96,17 @@ class ScreeningRulesRepository(context: Context) {
      * StillCallScreeningService.onScreenCall so a fresh edit from the rules editor
      * is honored on the very next inbound call.
      */
-    fun freshFromDisk(): List<ScreeningRule> = readDisk()
+    fun freshFromDisk(): List<ScreeningRule> = synchronized(diskLock) {
+        readDisk().also { _state.value = it }
+    }
 
-    private fun persist(values: List<ScreeningRule>) {
+    private fun loadFromDisk() {
+        synchronized(diskLock) {
+            _state.value = readDisk()
+        }
+    }
+
+    private fun persistLocked(values: List<ScreeningRule>) {
         _state.value = values
         file.writeText(ScreeningRulesCodec.toJson(values))
     }
@@ -91,6 +114,16 @@ class ScreeningRulesRepository(context: Context) {
     private fun readDisk(): List<ScreeningRule> {
         if (!file.exists()) return emptyList()
         return ScreeningRulesCodec.parseJson(file.readText(), strict = false)
+    }
+
+    companion object {
+        private val locks = mutableMapOf<String, Any>()
+
+        @Synchronized
+        private fun lockFor(file: File): Any {
+            val key = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+            return locks.getOrPut(key) { Any() }
+        }
     }
 }
 

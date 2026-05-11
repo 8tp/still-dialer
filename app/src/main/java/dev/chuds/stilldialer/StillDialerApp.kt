@@ -171,6 +171,10 @@ fun StillDialerApp(
         ActivityResultContracts.RequestPermission(),
     ) { /* If denied, CallPlacer falls back to ACTION_DIAL. */ }
 
+    val phoneStateLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { /* If denied, multi-SIM picker falls back to Telecom's default SIM. */ }
+
     val roleLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
@@ -226,10 +230,7 @@ fun StillDialerApp(
                     } ?: error("openInputStream returned null for $uri")
                 }
                 if (parsed.isNotEmpty()) {
-                    screeningRulesRepository.replaceAll(
-                        (screeningRulesRepository.rules.value + parsed)
-                            .distinctBy { it.pattern to it.action },
-                    )
+                    screeningRulesRepository.appendAll(parsed)
                 }
                 parsed.size
             }
@@ -271,6 +272,11 @@ fun StillDialerApp(
             activityContext, Manifest.permission.CALL_PHONE,
         ) == PackageManager.PERMISSION_GRANTED
         if (!callPhoneGranted) callPhoneLauncher.launch(Manifest.permission.CALL_PHONE)
+
+        val phoneStateGranted = ContextCompat.checkSelfPermission(
+            activityContext, Manifest.permission.READ_PHONE_STATE,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!phoneStateGranted) phoneStateLauncher.launch(Manifest.permission.READ_PHONE_STATE)
     }
 
     fun requestRole() {
