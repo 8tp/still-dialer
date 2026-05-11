@@ -43,6 +43,7 @@ import dev.chuds.stilldialer.data.DialerSettings
 import dev.chuds.stilldialer.data.FontPreset
 import dev.chuds.stilldialer.data.PreferencesRepository
 import dev.chuds.stilldialer.data.ScreeningRule
+import dev.chuds.stilldialer.data.ScreeningRulesCodec
 import dev.chuds.stilldialer.data.ScreeningRulesRepository
 import dev.chuds.stilldialer.data.SimRepository
 import dev.chuds.stilldialer.data.VoicemailCountRepository
@@ -239,7 +240,11 @@ fun StillDialerApp(
                 },
                 onFailure = { t ->
                     Log.w("StillDialer", "rule import failed", t)
-                    Toast.makeText(activityContext, "import failed", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        activityContext,
+                        ScreeningRulesCodec.importErrorMessage(t),
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 },
             )
         }

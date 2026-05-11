@@ -95,6 +95,8 @@ class ScreeningRulesRepository(context: Context) {
 }
 
 internal object ScreeningRulesCodec {
+    private const val IMPORT_ERROR_LIMIT = 96
+
     fun toJson(values: List<ScreeningRule>): String {
         val arr = JSONArray()
         values.forEach { rule ->
@@ -147,6 +149,23 @@ internal object ScreeningRulesCodec {
                 add(ScreeningRule(pattern, action))
             }
         }
+
+    fun importErrorMessage(error: Throwable): String {
+        val raw = error.message
+            ?.lineSequence()
+            ?.firstOrNull()
+            ?.trim()
+            .orEmpty()
+            .removePrefix("screening rules file is invalid:")
+            .trim()
+            .ifBlank { error::class.java.simpleName.ifBlank { "unknown error" } }
+        val clipped = if (raw.length > IMPORT_ERROR_LIMIT) {
+            raw.take(IMPORT_ERROR_LIMIT - 3).trimEnd() + "..."
+        } else {
+            raw
+        }
+        return "import failed: $clipped"
+    }
 
     private fun parseAction(raw: String, strict: Boolean): ScreeningAction {
         val normalized = raw.lowercase().trim()

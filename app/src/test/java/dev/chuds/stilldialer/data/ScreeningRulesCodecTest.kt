@@ -59,4 +59,29 @@ class ScreeningRulesCodecTest {
         assertTrue(error is IllegalArgumentException)
         assertTrue(error!!.message!!.contains("unknown action"))
     }
+
+    @Test
+    fun import_error_message_surfaces_parser_detail() {
+        val error = runCatching {
+            ScreeningRulesCodec.parsePlainText("[ reject")
+        }.exceptionOrNull()!!
+
+        val message = ScreeningRulesCodec.importErrorMessage(error)
+
+        assertTrue(message.startsWith("import failed: rule 1 has invalid regex"))
+        assertTrue(message.length <= 111)
+    }
+
+    @Test
+    fun import_error_message_strips_json_wrapper() {
+        val error = runCatching {
+            ScreeningRulesCodec.parseJson(
+                """{"rules":[{"pattern":"[", "action":"reject"}]}""",
+            )
+        }.exceptionOrNull()!!
+
+        val message = ScreeningRulesCodec.importErrorMessage(error)
+
+        assertTrue(message.startsWith("import failed: rule 1 has invalid regex"))
+    }
 }
