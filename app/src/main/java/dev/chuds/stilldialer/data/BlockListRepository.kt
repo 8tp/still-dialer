@@ -23,36 +23,43 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-class BlockListRepository(context: Context) {
+class BlockListRepository private constructor(
+    private val file: File,
+) {
 
-    private val file: File = File(context.applicationContext.filesDir, "blocked.json")
+    constructor(context: Context) : this(File(context.applicationContext.filesDir, "blocked.json"))
+    internal constructor(filesRoot: File, marker: Unit = Unit) : this(File(filesRoot, "blocked.json"))
+
+    private val diskLock = Any()
     private val _state = MutableStateFlow<Set<String>>(emptySet())
     val blocked: StateFlow<Set<String>> = _state.asStateFlow()
 
     init {
-        // Cheap (a few hundred bytes of JSON), but we still hop off the constructor's
-        // thread so the call site — usually a Compose setContent on the main thread —
-        // never blocks on disk. Editor screens collect the StateFlow, so the disk
-        // contents land on the next recomposition (sub-millisecond in practice).
+        // Cheap (a few hundred bytes of JSON), and intentionally loaded before writes are
+        // allowed so a quick editor add cannot overwrite an existing on-disk block list.
         // CallScreeningService doesn't depend on this — it explicitly calls
         // freshFromDisk() on every onScreenCall, which is synchronous on its binder
         // thread.
-        Thread { loadFromDisk() }.start()
+        loadFromDisk()
     }
 
     suspend fun add(rawAddress: String): Boolean = withContext(Dispatchers.IO) {
         val n = normalize(rawAddress) ?: return@withContext false
-        val updated = _state.value + n
-        _state.value = updated
-        write(updated)
-        true
+        synchronized(diskLock) {
+            val updated = readFromDisk() + n
+            _state.value = updated
+            write(updated)
+            true
+        }
     }
 
     suspend fun remove(rawAddress: String) = withContext(Dispatchers.IO) {
         val n = normalize(rawAddress) ?: return@withContext
-        val updated = _state.value - n
-        _state.value = updated
-        write(updated)
+        synchronized(diskLock) {
+            val updated = readFromDisk() - n
+            _state.value = updated
+            write(updated)
+        }
     }
 
     /** Hot-path check for CallScreeningService. */
@@ -75,11 +82,14 @@ class BlockListRepository(context: Context) {
     fun snapshot(): Set<String> = _state.value
 
     private fun loadFromDisk() {
-        if (!file.exists()) {
-            _state.value = emptySet()
-            return
+        synchronized(diskLock) {
+            _state.value = readFromDisk()
         }
-        runCatching {
+    }
+
+    private fun readFromDisk(): Set<String> {
+        if (!file.exists()) return emptySet()
+        return runCatching {
             val text = file.readText()
             if (text.isBlank()) return@runCatching emptySet<String>()
             val arr = JSONObject(text).optJSONArray("blocked") ?: JSONArray()
@@ -89,8 +99,7 @@ class BlockListRepository(context: Context) {
                     normalize(raw)?.let { add(it) }
                 }
             }
-        }.onSuccess { set -> _state.value = set }
-            .onFailure { _state.value = emptySet() }
+        }.getOrDefault(emptySet())
     }
 
     private fun write(values: Set<String>) {

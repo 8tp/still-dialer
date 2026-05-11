@@ -1,0 +1,27 @@
+package dev.chuds.stilldialer.data
+
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class BlockListRepositoryTest {
+
+    @Test
+    fun addPreservesExistingDiskEntries() = runBlocking {
+        val filesRoot = Files.createTempDirectory("dialer-block-list-test").toFile()
+        try {
+            filesRoot.resolve("blocked.json").writeText("""{"blocked":["+15551234567"]}""")
+
+            val repository = BlockListRepository(filesRoot)
+            repository.add("+15557654321")
+
+            assertEquals(
+                setOf("+15551234567", "+15557654321"),
+                BlockListRepository(filesRoot).snapshot(),
+            )
+        } finally {
+            filesRoot.deleteRecursively()
+        }
+    }
+}
