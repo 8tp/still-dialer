@@ -25,7 +25,7 @@ It declares no internet permission. It ships no analytics. It depends on neither
 - A **dial pad** as the home screen — a 3×4 grid of large monospace digits, `*` and `#` included, with the number-entry display above and a centered `call` verb below. Long-press `0` for `+`. Long-press `1` to fire the carrier voicemail URI.
 - **Outbound calling** via `TelecomManager.placeCall`, deferring to the platform's PSTN `ConnectionService` for the actual routing — Still Dialer never opens an audio path of its own.
 - **Contact search from the dial pad** — type 2+ digits and matching contacts appear above the keypad, by phone-number prefix or T9-encoded name; tap a match to call directly.
-- A **call log** read straight from the system `CallLog.Calls` provider — no local mirror, no drift. Each row shows display name (or raw number) in serif, a mono direction glyph (`→` / `←` / `✗`), timestamp, and duration. Long-press for `call` / `text` / `block` / `delete entry`.
+- A **call log** read straight from the system `CallLog.Calls` provider — no local mirror, no drift. Each row shows display name (or raw number) in serif, a mono direction glyph (`→` / `←` / `✗`), timestamp, and duration. Long-press for `call` / `text` / `block`.
 - A **full-screen incoming-call surface and active-call UI** via `InCallService` — caller name and state at the top, footer verbs for `answer` / `decline` while ringing and `mute` / `keypad` / `speaker` / `hang up` while connected. Long-press the duration to copy it to the clipboard.
 - A **voicemail-waiting count surface** — when the carrier's MWI count is non-zero, the dial pad shows a tappable `voicemail / N new` row that fires the carrier voicemail URI. No transcription, no carrier-private APIs.
 - A **`CallScreeningService`** with two policies, both hot-reloaded from disk on every inbound call:
@@ -120,7 +120,7 @@ Kotlin, Jetpack Compose, AGP 9.2.1, Gradle Kotlin DSL. The repository owns every
 | Tap a contact match above the keypad | Place the call directly |
 | Tap `call` | Place the call via `TelecomManager.placeCall` |
 | Tap a call-log row | Re-dial that number |
-| Long-press a call-log row | Action sheet — `call` / `text` / `block` / `delete entry` |
+| Long-press a call-log row | Action sheet — `call` / `text` / `block` |
 | Tap `answer` / `decline` (ringing) | Telecom answer or reject |
 | Tap `mute` / `keypad` / `speaker` (in call) | Toggle the corresponding state |
 | Tap `hang up` (in call) | Telecom disconnect |
@@ -133,7 +133,7 @@ Kotlin, Jetpack Compose, AGP 9.2.1, Gradle Kotlin DSL. The repository owns every
 
 - OLED black background. Soft white primary text. Gray secondary text. Hairline (`#232320`) dividers.
 - Serif for the call-log display name, the in-call caller name, and the entry display when it resolves to a contact. Sans-serif for chrome and body. Monospace for the dial-pad digits, direction glyphs, timestamps, captions, and the `still dialer` brand mark.
-- Lowercase for verbs (`call`, `hang up`, `answer`, `decline`, `mute`, `keypad`, `speaker`, `voicemail`, `block`, `delete entry`, `add`, `remove`, `import`, `export call log`, `make default dialer`, `back`). Title case only for things the user typed or a contact's name.
+- Lowercase for verbs (`call`, `hang up`, `answer`, `decline`, `mute`, `keypad`, `speaker`, `voicemail`, `block`, `add`, `remove`, `import`, `export call log`, `make default dialer`, `back`). Title case only for things the user typed or a contact's name.
 - No ripple. 60ms opacity fade only. No bouncy motion, no accent color, no avatar glow.
 - The dial pad is text-only — phone-icon-free. The `call` verb is bordered text, centered.
 - No favorites carousel, no avatar disc on call-log rows. Initials in a 1-bit circle where a name resolves.

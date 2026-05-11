@@ -24,6 +24,8 @@ package dev.chuds.stilldialer.incall
  */
 
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.OutcomeReceiver
 import android.telecom.Call
 import android.telecom.CallAudioState
@@ -78,6 +80,7 @@ data class BluetoothEndpoint(val identifier: String, val name: String) {
 }
 
 object CallStateRepository {
+    private const val DTMF_TONE_MS = 160L
 
     private val _snapshot = MutableStateFlow<InCallSnapshot?>(null)
     val snapshot: StateFlow<InCallSnapshot?> = _snapshot.asStateFlow()
@@ -97,6 +100,11 @@ object CallStateRepository {
 
     @Volatile
     private var currentEndpoint: CallEndpoint? = null
+
+    private val dtmfHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var pendingDtmfStop: Runnable? = null
 
     // Single-thread executor for requestCallEndpointChange's OutcomeReceiver. Telecom
     // posts the receiver back here; we don't need parallelism since route changes are
@@ -290,12 +298,15 @@ object CallStateRepository {
 
     fun playDtmf(char: Char) {
         val call = currentCall ?: return
-        call.playDtmfTone(char)
-        // The system stops the tone on its own after a short interval, but we also stop
-        // explicitly the moment our caller releases — InCallScreen's keypad calls
-        // playDtmf on press and the Telecom side wraps the stop. Calling stopDtmfTone
-        // here is a no-op if no tone is playing.
+        pendingDtmfStop?.let(dtmfHandler::removeCallbacks)
         call.stopDtmfTone()
+        call.playDtmfTone(char)
+        val stop = Runnable {
+            if (currentCall === call) call.stopDtmfTone()
+            pendingDtmfStop = null
+        }
+        pendingDtmfStop = stop
+        dtmfHandler.postDelayed(stop, DTMF_TONE_MS)
     }
 
     /**

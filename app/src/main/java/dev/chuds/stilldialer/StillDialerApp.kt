@@ -337,9 +337,6 @@ fun StillDialerApp(
                             if (entry.number.isNotBlank()) placeCall(entry.number)
                         },
                         onEntryLongPress = { entry -> longPressedEntry = entry },
-                        onClearAll = {
-                            scope.launch { callLogRepository.clearAll() }
-                        },
                         onBack = { route = Route.DialPad },
                     )
 
@@ -429,9 +426,6 @@ fun StillDialerApp(
                                     }
                                 }
                             }
-                        },
-                        StillAction(label = "delete entry", destructive = true) {
-                            scope.launch { callLogRepository.deleteEntry(entry.id) }
                         },
                     ),
                     onDismiss = { longPressedEntry = null },

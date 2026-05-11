@@ -52,8 +52,7 @@ Four screens.
 - Vertical list of recent calls, newest first.
 - Each row: display name (or raw number), call direction (`→`/`←`/`✗` for
   outgoing/incoming/missed in monospace), timestamp, duration.
-- Long-press → `call` / `text` / `block` / `delete entry`.
-- `clear log` verb in footer overflow.
+- Long-press → `call` / `text` / `block`.
 
 ### `ContactsScreen` (tab) — optional, may live in still-contacts only
 Either a slim mirror of still-contacts (read-only) **or** a deep link out to
