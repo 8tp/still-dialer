@@ -1,29 +1,186 @@
 package dev.chuds.stilldialer.incall
 
-import android.telecom.Call
-import android.telecom.InCallService
-
-/**
- * Stub InCallService for 0.1.
+/*
+ * Real StillInCallService — replaces the 0.1 stub.
  *
- * The manifest must declare an InCallService for RoleManager.ROLE_DIALER to accept us.
- * 0.1 lets the system Telecom in-call UI handle calls — onCallAdded/onCallRemoved are
- * intentionally pass-through, which means the system surface fires for incoming and
- * active calls. 0.2 adds the InCallScreen + a full-screen-intent notification.
+ * Lifecycle in this process:
+ *   onBind         -> register with CallStateRepository (singleton)
+ *   onCallAdded    -> attach Call.Callback, push initial snapshot, post notification,
+ *                     launch InCallActivity
+ *   onCallRemoved  -> detach callback, clear snapshot, cancel notifications
+ *   onUnbind       -> drop the service ref
  *
- * Side effect of being a registered InCallService while no-op-ing: Telecom still
- * routes audio for us. We just don't render our own surface yet.
+ * onCallAudioStateChanged routes audio-state changes (mute, route, supported routes)
+ * into the repository so InCallScreen reflects them without us polling.
+ *
+ * We only ever surface ONE call. Multi-call surfaces are explicitly out of scope for
+ * 0.2 (see SPEC); a second inbound call shows up as a banner inside InCallScreen,
+ * which we'll add when we need it.
  */
+
+import android.content.Intent
+import android.os.SystemClock
+import android.telecom.Call
+import android.telecom.CallAudioState
+import android.telecom.InCallService
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+
 class StillInCallService : InCallService() {
+
+    private var primary: Call? = null
+    private var primaryStartedAtMs: Long? = null
+
+    private val callback = object : Call.Callback() {
+        override fun onStateChanged(call: Call, state: Int) {
+            if (call !== primary) return
+            republish()
+        }
+
+        override fun onDetailsChanged(call: Call, details: Call.Details) {
+            if (call !== primary) return
+            republish()
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        StillNotifications.ensureChannels(this)
+        CallStateRepository.bindService(this)
+    }
+
+    override fun onDestroy() {
+        CallStateRepository.unbindService(this)
+        super.onDestroy()
+    }
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
-        // 0.2: register a Call.Callback, push state into CallStateRepository, and launch
-        // InCallActivity via setFullScreenIntent.
+        // 0.2 surfaces only the primary call. If we're already tracking one, ignore the
+        // new arrival — it'll be available through getCalls() once 0.4 wires multi-call.
+        if (primary != null) return
+        primary = call
+        primaryStartedAtMs = null
+        call.registerCallback(callback)
+        republish()
+        launchActivity()
     }
 
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
-        // 0.2: dismiss notification, finish InCallActivity if visible.
+        if (call !== primary) return
+        call.unregisterCallback(callback)
+        primary = null
+        primaryStartedAtMs = null
+        CallStateRepository.onPrimaryCall(null, null)
+        // Dismiss both possible notifications — only one is posted at a time but cancel
+        // is idempotent and cheap.
+        val nm = NotificationManagerCompat.from(this)
+        nm.cancel(StillNotifications.NOTIF_ID_INCOMING)
+        nm.cancel(StillNotifications.NOTIF_ID_ONGOING)
+    }
+
+    // Deprecated on API 34+ in favor of onCallEndpointChanged. Same comment as
+    // CallStateRepository.setSpeaker — defer migration until multi-endpoint surfaces.
+    @Deprecated("CallEndpoint API replaces this on API 34+ — see CallStateRepository.setSpeaker")
+    override fun onCallAudioStateChanged(audioState: CallAudioState) {
+        @Suppress("DEPRECATION")
+        super.onCallAudioStateChanged(audioState)
+        CallStateRepository.mergeAudioState(audioState)
+    }
+
+    private fun republish() {
+        val call = primary ?: return
+        val rawState = call.details.state
+        val state = mapState(rawState)
+        if (state == InCallState.Active && primaryStartedAtMs == null) {
+            primaryStartedAtMs = SystemClock.elapsedRealtime()
+        }
+        val handle = call.details.handle?.schemeSpecificPart
+        val displayName = call.details.callerDisplayName
+            ?.takeIf { it.isNotBlank() }
+            ?: call.details.contactDisplayName
+                ?.takeIf { it.isNotBlank() }
+            ?: handle
+            ?: "unknown"
+
+        val current = CallStateRepository.snapshot.value
+        val snapshot = InCallSnapshot(
+            displayName = displayName,
+            number = handle,
+            state = state,
+            startedAtElapsedMs = primaryStartedAtMs,
+            isMuted = current?.isMuted == true,
+            audioRoute = current?.audioRoute ?: 0,
+            supportedRoutes = current?.supportedRoutes ?: 0,
+        )
+        CallStateRepository.onPrimaryCall(call, snapshot)
+
+        postNotificationFor(state, displayName, handle)
+
+        if (state == InCallState.Disconnected) {
+            val nm = NotificationManagerCompat.from(this)
+            nm.cancel(StillNotifications.NOTIF_ID_INCOMING)
+            nm.cancel(StillNotifications.NOTIF_ID_ONGOING)
+        }
+    }
+
+    private fun postNotificationFor(state: InCallState, displayName: String, number: String?) {
+        val nm = NotificationManagerCompat.from(this)
+        when (state) {
+            InCallState.Ringing -> {
+                nm.cancel(StillNotifications.NOTIF_ID_ONGOING)
+                val notif = StillNotifications.buildIncoming(this, displayName, number)
+                safeNotify(StillNotifications.NOTIF_ID_INCOMING, notif)
+            }
+            InCallState.Dialing,
+            InCallState.Connecting,
+            InCallState.Active,
+            InCallState.Holding,
+            -> {
+                nm.cancel(StillNotifications.NOTIF_ID_INCOMING)
+                val notif = StillNotifications.buildOngoing(this, displayName, number, state)
+                safeNotify(StillNotifications.NOTIF_ID_ONGOING, notif)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun safeNotify(id: Int, notification: android.app.Notification) {
+        // Defensive guard: posting requires POST_NOTIFICATIONS on API 33+; the user may
+        // have denied the runtime prompt. NotificationManagerCompat returns silently
+        // when blocked, but a defensive permission check keeps lint quiet too.
+        val granted = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.POST_NOTIFICATIONS,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            runCatching { NotificationManagerCompat.from(this).notify(id, notification) }
+        }
+    }
+
+    private fun launchActivity() {
+        val intent = Intent(this, InCallActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK
+                    or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
+        }
+        // On API 34+ background-activity-start is restricted, but holding the default
+        // dialer role grants the BAL exemption Telecom expects for in-call surfaces.
+        runCatching { startActivity(intent) }
+    }
+
+    private fun mapState(rawState: Int): InCallState = when (rawState) {
+        Call.STATE_RINGING -> InCallState.Ringing
+        Call.STATE_DIALING -> InCallState.Dialing
+        Call.STATE_CONNECTING -> InCallState.Connecting
+        Call.STATE_ACTIVE -> InCallState.Active
+        Call.STATE_HOLDING -> InCallState.Holding
+        Call.STATE_DISCONNECTING -> InCallState.Disconnecting
+        Call.STATE_DISCONNECTED -> InCallState.Disconnected
+        else -> InCallState.Unknown
     }
 }

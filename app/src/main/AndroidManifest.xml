@@ -83,11 +83,29 @@
             </intent-filter>
         </activity>
 
+        <!-- InCallActivity — full-screen surface launched by StillInCallService when a
+             call is added. showWhenLocked + turnScreenOn are set programmatically (the
+             post-O recommended path). singleTask + excludeFromRecents keep the in-call
+             surface out of the back-stack and recents — when the call ends and we
+             finishAndRemoveTask(), the user lands wherever they were before. -->
+        <activity
+            android:name=".incall.InCallActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.StillDialer" />
+
+        <!-- Receiver behind the in-call notification's answer / decline / hang-up
+             actions. exported=false: only our own PendingIntents target it. -->
+        <receiver
+            android:name=".incall.InCallActionReceiver"
+            android:exported="false" />
+
         <!-- (3) InCallService. The system binds this when a call is added to the Telecom
              stack and we hold the dialer role. The IN_CALL_SERVICE_UI meta-data tells
              Telecom we render our own in-call surface; IN_CALL_SERVICE_RINGING tells it
-             we render the ringing surface too. The skeleton lands in 0.1 so RoleManager
-             accepts us; the actual InCallScreen wiring is 0.2. -->
+             we render the ringing surface too. -->
         <service
             android:name=".incall.StillInCallService"
             android:permission="android.permission.BIND_INCALL_SERVICE"
