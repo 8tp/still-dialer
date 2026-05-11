@@ -160,8 +160,14 @@ object CallStateRepository {
         currentBluetoothName = lastCurrentBluetoothName,
     )
 
-    /** Pre-API-34 audio-state callback. Gives us mute + route + supported routes in one shot. */
-    internal fun mergeAudioState(state: CallAudioState) {
+    /**
+     * Pre-API-34 audio-state callback. Gives us mute + route + supported routes in one
+     * shot. On API 34+ the same callback still fires for legacy compatibility, but the
+     * caller passes `includeMute = false` so mute updates only flow through
+     * `mergeMute` (driven by `onMuteStateChanged`) — single source of truth, no double
+     * recomposition per toggle.
+     */
+    internal fun mergeAudioState(state: CallAudioState, includeMute: Boolean = true) {
         @Suppress("DEPRECATION")
         val bt = if ((state.supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH) != 0) {
             // Pre-34 Telecom only tells us "a bluetooth route exists" — no per-device
@@ -170,16 +176,14 @@ object CallStateRepository {
         } else {
             emptyList()
         }
-        // Pre-34 doesn't give us per-device BT names, so clear the friendly name when
-        // it would otherwise dangle from a stale API 34+ merge.
-        lastIsMuted = state.isMuted
+        if (includeMute) lastIsMuted = state.isMuted
         lastAudioRoute = state.route
         lastSupportedRoutes = state.supportedRouteMask
         lastBluetoothEndpoints = bt
         lastCurrentBluetoothName = null
         _snapshot.update { current ->
             current?.copy(
-                isMuted = state.isMuted,
+                isMuted = if (includeMute) state.isMuted else current.isMuted,
                 audioRoute = state.route,
                 supportedRoutes = state.supportedRouteMask,
                 bluetoothEndpoints = bt,
