@@ -5,17 +5,18 @@ package dev.chuds.stilldialer.incall
  *
  * Lifecycle in this process:
  *   onBind         -> register with CallStateRepository (singleton)
- *   onCallAdded    -> attach Call.Callback, push initial snapshot, post notification,
+ *   onCallAdded    -> attach Call.Callback, choose the foreground call, post notification,
  *                     launch InCallActivity
- *   onCallRemoved  -> detach callback, clear snapshot, cancel notifications
+ *   onCallRemoved  -> detach callback, republish remaining calls or clear state
  *   onUnbind       -> drop the service ref
  *
  * onCallAudioStateChanged routes audio-state changes (mute, route, supported routes)
  * into the repository so InCallScreen reflects them without us polling.
  *
- * We only ever surface ONE call. Multi-call surfaces are explicitly out of scope for
- * 0.2 (see SPEC); a second inbound call shows up as a banner inside InCallScreen,
- * which we'll add when we need it.
+ * We only ever surface ONE call. Multi-call controls are explicitly out of scope for
+ * 0.2 (see SPEC), but call waiting still needs a user-visible path. A ringing second
+ * call temporarily becomes the foreground call so answer/decline work; when it leaves,
+ * the active or held call is republished.
  */
 
 import android.content.Intent
@@ -28,20 +29,21 @@ import android.telecom.InCallService
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import java.util.Collections
+import java.util.IdentityHashMap
 
 class StillInCallService : InCallService() {
 
-    private var primary: Call? = null
-    private var primaryStartedAtMs: Long? = null
+    private val trackedCalls: MutableSet<Call> = Collections.newSetFromMap(IdentityHashMap())
+    private val activeStartedAtMs = IdentityHashMap<Call, Long>()
+    private var foreground: Call? = null
 
     private val callback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
-            if (call !== primary) return
             republish()
         }
 
         override fun onDetailsChanged(call: Call, details: Call.Details) {
-            if (call !== primary) return
             republish()
         }
     }
@@ -59,11 +61,7 @@ class StillInCallService : InCallService() {
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
-        // 0.2 surfaces only the primary call. If we're already tracking one, ignore the
-        // new arrival — it'll be available through getCalls() once 0.4 wires multi-call.
-        if (primary != null) return
-        primary = call
-        primaryStartedAtMs = null
+        trackedCalls.add(call)
         call.registerCallback(callback)
         republish()
         launchActivity()
@@ -71,16 +69,21 @@ class StillInCallService : InCallService() {
 
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
-        if (call !== primary) return
+        if (!trackedCalls.remove(call)) return
         call.unregisterCallback(callback)
-        primary = null
-        primaryStartedAtMs = null
-        CallStateRepository.onPrimaryCall(null, null)
-        // Dismiss both possible notifications — only one is posted at a time but cancel
-        // is idempotent and cheap.
-        val nm = NotificationManagerCompat.from(this)
-        nm.cancel(StillNotifications.NOTIF_ID_INCOMING)
-        nm.cancel(StillNotifications.NOTIF_ID_ONGOING)
+        activeStartedAtMs.remove(call)
+        if (foreground === call) foreground = null
+
+        if (trackedCalls.isEmpty()) {
+            CallStateRepository.onPrimaryCall(null, null)
+            // Dismiss both possible notifications — only one is posted at a time but
+            // cancel is idempotent and cheap.
+            val nm = NotificationManagerCompat.from(this)
+            nm.cancel(StillNotifications.NOTIF_ID_INCOMING)
+            nm.cancel(StillNotifications.NOTIF_ID_ONGOING)
+        } else {
+            republish()
+        }
     }
 
     // Pre-API-34 audio-state callback. Telecom on API 26-33 calls this; on API 34+ it
@@ -114,11 +117,13 @@ class StillInCallService : InCallService() {
     }
 
     private fun republish() {
-        val call = primary ?: return
+        val call = chooseVisibleCall(trackedCalls, foreground) { mapState(it.details.state) }
+            ?: return
+        foreground = call
         val rawState = call.details.state
         val state = mapState(rawState)
-        if (state == InCallState.Active && primaryStartedAtMs == null) {
-            primaryStartedAtMs = SystemClock.elapsedRealtime()
+        if (state == InCallState.Active && !activeStartedAtMs.containsKey(call)) {
+            activeStartedAtMs[call] = SystemClock.elapsedRealtime()
         }
         val handle = call.details.handle?.schemeSpecificPart
         val displayName = call.details.callerDisplayName
@@ -133,7 +138,7 @@ class StillInCallService : InCallService() {
             displayName = displayName,
             number = handle,
             state = state,
-            startedAtElapsedMs = primaryStartedAtMs,
+            startedAtElapsedMs = activeStartedAtMs[call],
             isMuted = current?.isMuted == true,
             audioRoute = current?.audioRoute ?: 0,
             supportedRoutes = current?.supportedRoutes ?: 0,
@@ -207,4 +212,34 @@ class StillInCallService : InCallService() {
         Call.STATE_DISCONNECTED -> InCallState.Disconnected
         else -> InCallState.Unknown
     }
+}
+
+internal fun visibleCallRank(state: InCallState): Int = when (state) {
+    InCallState.Ringing -> 60
+    InCallState.Active -> 50
+    InCallState.Dialing,
+    InCallState.Connecting,
+    -> 40
+    InCallState.Holding -> 30
+    InCallState.Disconnecting -> 20
+    InCallState.Disconnected -> 10
+    InCallState.Unknown -> 0
+}
+
+internal fun <T : Any> chooseVisibleCall(
+    calls: Iterable<T>,
+    current: T?,
+    stateOf: (T) -> InCallState,
+): T? {
+    var best: T? = null
+    var bestScore = Int.MIN_VALUE
+    for (call in calls) {
+        val currentBias = if (current != null && call === current) 1 else 0
+        val score = visibleCallRank(stateOf(call)) * 2 + currentBias
+        if (score > bestScore) {
+            best = call
+            bestScore = score
+        }
+    }
+    return best
 }

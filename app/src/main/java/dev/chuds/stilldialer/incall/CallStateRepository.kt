@@ -18,9 +18,9 @@ package dev.chuds.stilldialer.incall
  *   (answer / hangUp / mute / playDtmf) get forwarded to. WeakReference on the service
  *   so a swap of InCallService instances (Telecom can rebind) doesn't leak.
  *
- * Multi-call: 0.2 surfaces only the foreground call (Telecom's "primary" concept).
- *   A secondary inbound call gets a banner in InCallScreen but no separate surface.
- *   That decision lives in SPEC §"Multi-call handling".
+ * Multi-call: 0.2 surfaces only one foreground call. StillInCallService chooses the
+ *   most urgent call from Telecom's live call set (ringing first, then active), so a
+ *   call-waiting ring is actionable without adding a full multi-call control surface.
  */
 
 import android.os.Build
