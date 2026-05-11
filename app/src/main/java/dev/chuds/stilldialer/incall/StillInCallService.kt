@@ -117,10 +117,10 @@ class StillInCallService : InCallService() {
     }
 
     private fun republish() {
-        val call = chooseVisibleCall(trackedCalls, foreground) { mapState(it.details.state) }
+        val call = chooseVisibleCall(trackedCalls, foreground) { mapState(currentState(it)) }
             ?: return
         foreground = call
-        val rawState = call.details.state
+        val rawState = currentState(call)
         val state = mapState(rawState)
         if (state == InCallState.Active && !activeStartedAtMs.containsKey(call)) {
             activeStartedAtMs[call] = SystemClock.elapsedRealtime()
@@ -128,8 +128,7 @@ class StillInCallService : InCallService() {
         val handle = call.details.handle?.schemeSpecificPart
         val displayName = call.details.callerDisplayName
             ?.takeIf { it.isNotBlank() }
-            ?: call.details.contactDisplayName
-                ?.takeIf { it.isNotBlank() }
+            ?: contactDisplayName(call.details)?.takeIf { it.isNotBlank() }
             ?: handle
             ?: "unknown"
 
@@ -203,6 +202,17 @@ class StillInCallService : InCallService() {
         // dialer role grants the BAL exemption Telecom expects for in-call surfaces.
         runCatching { startActivity(intent) }
     }
+
+    private fun currentState(call: Call): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            call.details.state
+        } else {
+            @Suppress("DEPRECATION")
+            call.state
+        }
+
+    private fun contactDisplayName(details: Call.Details): String? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) details.contactDisplayName else null
 
     private fun mapState(rawState: Int): InCallState = when (rawState) {
         Call.STATE_RINGING -> InCallState.Ringing

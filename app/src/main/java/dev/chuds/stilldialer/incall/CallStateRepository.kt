@@ -31,6 +31,7 @@ import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.CallEndpoint
 import android.telecom.CallEndpointException
+import androidx.annotation.RequiresApi
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -193,6 +194,7 @@ object CallStateRepository {
      * working without touching the UI layer, and also project the bluetooth endpoints
      * (with their device names) into the snapshot for the long-press picker.
      */
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     internal fun mergeAvailableEndpoints(endpoints: List<CallEndpoint>) {
         availableEndpoints = endpoints
         val mask = endpoints.fold(0) { acc, ep -> acc or endpointTypeToRouteBit(ep.endpointType) }
@@ -212,6 +214,7 @@ object CallStateRepository {
     }
 
     /** API 34+ current-endpoint callback. */
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     internal fun mergeCurrentEndpoint(endpoint: CallEndpoint) {
         currentEndpoint = endpoint
         val bit = endpointTypeToRouteBit(endpoint.endpointType)
@@ -279,29 +282,14 @@ object CallStateRepository {
 
     fun setSpeaker(on: Boolean) {
         val service = serviceRef?.get() ?: return
-        val targetType = if (on) CallEndpoint.TYPE_SPEAKER else CallEndpoint.TYPE_EARPIECE
 
         // API 34+ path: pick the matching CallEndpoint from the live list, then ask
         // Telecom to switch via requestCallEndpointChange. The OutcomeReceiver is
         // mostly informational — the actual UI update lands in onCallEndpointChanged.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val endpoint = availableEndpoints.firstOrNull { it.endpointType == targetType }
-            if (endpoint != null) {
-                runCatching {
-                    service.requestCallEndpointChange(
-                        endpoint,
-                        endpointExecutor,
-                        object : OutcomeReceiver<Void, CallEndpointException> {
-                            override fun onResult(result: Void?) = Unit
-                            override fun onError(error: CallEndpointException) = Unit
-                        },
-                    )
-                }
-                return
-            }
-            // No matching endpoint (target route unavailable on this device right now).
-            // Fall through to the legacy path as a last resort — Telecom may still
-            // honor the route bitmask even on API 34+.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            requestSpeakerEndpoint(service, on)
+        ) {
+            return
         }
 
         @Suppress("DEPRECATION")
@@ -322,25 +310,10 @@ object CallStateRepository {
         val service = serviceRef?.get() ?: return
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-            identifier != BluetoothEndpoint.LEGACY_IDENTIFIER
+            identifier != BluetoothEndpoint.LEGACY_IDENTIFIER &&
+            requestBluetoothEndpoint(service, identifier)
         ) {
-            val endpoint = availableEndpoints.firstOrNull {
-                it.endpointType == CallEndpoint.TYPE_BLUETOOTH &&
-                    it.identifier.toString() == identifier
-            }
-            if (endpoint != null) {
-                runCatching {
-                    service.requestCallEndpointChange(
-                        endpoint,
-                        endpointExecutor,
-                        object : OutcomeReceiver<Void, CallEndpointException> {
-                            override fun onResult(result: Void?) = Unit
-                            override fun onError(error: CallEndpointException) = Unit
-                        },
-                    )
-                }
-                return
-            }
+            return
         }
 
         @Suppress("DEPRECATION")
@@ -369,7 +342,38 @@ object CallStateRepository {
      * and TYPE_UNKNOWN have no CallAudioState equivalent — return 0 (the "unknown
      * route" sentinel the snapshot already carries).
      */
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun requestSpeakerEndpoint(service: StillInCallService, on: Boolean): Boolean {
+        val targetType = if (on) CallEndpoint.TYPE_SPEAKER else CallEndpoint.TYPE_EARPIECE
+        val endpoint = availableEndpoints.firstOrNull { it.endpointType == targetType }
+            ?: return false
+        return requestEndpointChange(service, endpoint)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun requestBluetoothEndpoint(service: StillInCallService, identifier: String): Boolean {
+        val endpoint = availableEndpoints.firstOrNull {
+            it.endpointType == CallEndpoint.TYPE_BLUETOOTH &&
+                it.identifier.toString() == identifier
+        } ?: return false
+        return requestEndpointChange(service, endpoint)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun requestEndpointChange(service: StillInCallService, endpoint: CallEndpoint): Boolean =
+        runCatching {
+            service.requestCallEndpointChange(
+                endpoint,
+                endpointExecutor,
+                object : OutcomeReceiver<Void, CallEndpointException> {
+                    override fun onResult(result: Void?) = Unit
+                    override fun onError(error: CallEndpointException) = Unit
+                },
+            )
+        }.isSuccess
+
     @Suppress("DEPRECATION")
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun endpointTypeToRouteBit(type: Int): Int = when (type) {
         CallEndpoint.TYPE_EARPIECE -> CallAudioState.ROUTE_EARPIECE
         CallEndpoint.TYPE_SPEAKER -> CallAudioState.ROUTE_SPEAKER

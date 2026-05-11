@@ -28,6 +28,7 @@ package dev.chuds.stilldialer.screening
  *      swallowed — the rule simply doesn't match.
  */
 
+import android.os.Build
 import android.telecom.Call
 import android.telecom.CallScreeningService
 import dev.chuds.stilldialer.data.BlockListRepository
@@ -70,9 +71,7 @@ class StillCallScreeningService : CallScreeningService() {
         if (matched != null) {
             val response = when (matched.action) {
                 ScreeningAction.Reject -> blockResponse()
-                ScreeningAction.Silence -> CallResponse.Builder()
-                    .setSilenceCall(true)
-                    .build()
+                ScreeningAction.Silence -> silenceResponse()
             }
             respondToCall(callDetails, response)
             return
@@ -97,6 +96,14 @@ class StillCallScreeningService : CallScreeningService() {
         // user can audit what was dropped and unblock false positives.
         .setSkipCallLog(false)
         .build()
+
+    private fun silenceResponse(): CallResponse {
+        val builder = CallResponse.Builder()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setSilenceCall(true)
+        }
+        return builder.build()
+    }
 
     private fun ruleMatches(rule: ScreeningRule, raw: String?, normalized: String?): Boolean {
         if (raw == null && normalized == null) return false

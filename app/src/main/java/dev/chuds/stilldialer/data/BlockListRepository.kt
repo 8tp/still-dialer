@@ -30,7 +30,7 @@ class BlockListRepository private constructor(
     constructor(context: Context) : this(File(context.applicationContext.filesDir, "blocked.json"))
     internal constructor(filesRoot: File, marker: Unit = Unit) : this(File(filesRoot, "blocked.json"))
 
-    private val diskLock = Any()
+    private val diskLock = lockFor(file)
     private val _state = MutableStateFlow<Set<String>>(emptySet())
     val blocked: StateFlow<Set<String>> = _state.asStateFlow()
 
@@ -111,5 +111,15 @@ class BlockListRepository private constructor(
 
     private fun normalize(raw: String): String? {
         return NumberNormalizer.normalize(raw)
+    }
+
+    companion object {
+        private val locks = mutableMapOf<String, Any>()
+
+        @Synchronized
+        private fun lockFor(file: File): Any {
+            val key = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+            return locks.getOrPut(key) { Any() }
+        }
     }
 }
