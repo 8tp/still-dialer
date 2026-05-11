@@ -2,6 +2,7 @@ package dev.chuds.stilldialer.ui.dialpad
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,8 +29,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.chuds.stilldialer.data.ContactMatch
 import dev.chuds.stilldialer.ui.components.StillDivider
 import dev.chuds.stilldialer.ui.components.StillVerb
+import kotlinx.coroutines.delay
 import dev.chuds.stilldialer.ui.theme.LocalHaptics
 import dev.chuds.stilldialer.ui.theme.StillColors
 import dev.chuds.stilldialer.ui.theme.StillTypography
@@ -57,6 +61,8 @@ fun DialPadScreen(
     isDefaultDialer: Boolean,
     onRequestDefault: () -> Unit,
     initialEntry: String? = null,
+    voicemailCount: Int = 0,
+    searchByDigits: suspend (String) -> List<ContactMatch> = { emptyList() },
 ) {
     // rememberSaveable's initial value is only consulted on first composition (no saved
     // state present), so a cold launch from a tel: intent seeds the pad once and the
@@ -64,6 +70,19 @@ fun DialPadScreen(
     // a third-party intent-fired call is a footgun (browser → forced dial), the user
     // taps "call" to confirm.
     var entry by rememberSaveable { mutableStateOf(initialEntry.orEmpty()) }
+
+    // Contact-search results for the current entry. Debounced 150 ms so that a fast
+    // burst of taps doesn't fire one provider query per digit. Cleared whenever the
+    // entry is shorter than 2 chars (single-digit matches are noise).
+    var searchResults by remember { mutableStateOf<List<ContactMatch>>(emptyList()) }
+    LaunchedEffect(entry) {
+        if (entry.length < 2) {
+            searchResults = emptyList()
+            return@LaunchedEffect
+        }
+        delay(150)
+        searchResults = searchByDigits(entry)
+    }
 
     Box(
         modifier = Modifier
@@ -97,6 +116,12 @@ fun DialPadScreen(
                 DefaultAppBanner(onRequestDefault)
             }
 
+            // Voicemail-count hint. Only renders when the carrier MWI is non-zero;
+            // tap routes through the same handler as long-press 1.
+            if (voicemailCount > 0) {
+                VoicemailRow(count = voicemailCount, onTap = onVoicemail)
+            }
+
             // Display row + backspace.
             DisplayRow(
                 entry = entry,
@@ -104,6 +129,14 @@ fun DialPadScreen(
                 onLongPressBackspace = { entry = "" },
             )
             StillDivider()
+
+            // Contact search results — sit between the entry display and the keypad
+            // when the typed digits match anyone in contacts. Tapping a row places
+            // the call against that contact's number directly.
+            if (searchResults.isNotEmpty()) {
+                ContactMatchList(matches = searchResults, onTap = onPlaceCall)
+                StillDivider()
+            }
 
             // Key grid takes the remaining height up to the footer.
             DialGrid(
@@ -277,6 +310,75 @@ private fun DialKey(
             }
         }
     }
+}
+
+@Composable
+private fun ContactMatchList(matches: List<ContactMatch>, onTap: (String) -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        for (match in matches) {
+            val source = remember(match.number) { MutableInteractionSource() }
+            val haptics = LocalHaptics.current
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = source,
+                        indication = null,
+                        onClick = {
+                            haptics()
+                            onTap(match.number)
+                        },
+                    )
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = match.displayName,
+                    style = StillTypography.Body,
+                    color = StillColors.SoftWhite,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = match.number,
+                    style = StillTypography.Caption,
+                    color = StillColors.MutedWhite,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoicemailRow(count: Int, onTap: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val haptics = LocalHaptics.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = source,
+                indication = null,
+                onClick = {
+                    haptics()
+                    onTap()
+                },
+            )
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Text(
+            text = "voicemail",
+            style = StillTypography.Body,
+            color = StillColors.SoftWhite,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = if (count == 1) "1 new" else "$count new",
+            style = StillTypography.Caption,
+            color = StillColors.MutedWhite,
+        )
+    }
+    StillDivider()
 }
 
 @Composable

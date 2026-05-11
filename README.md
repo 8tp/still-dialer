@@ -19,9 +19,14 @@ still-clock, still-contacts).
 - **Lowercase verbs.** "call", "hang up", "voicemail", "block", "import".
 - **One screen per concept.** Settings is a single scroll.
 
-## what it ships (0.4)
+## what it ships (0.5)
 
 - Dial pad, place outbound calls via `TelecomManager.placeCall`.
+- Contact search from the dial pad — type 2+ digits and matching contacts
+  appear above the keypad, by phone-number prefix or T9-encoded name.
+- Voicemail-waiting count surface — when the carrier's MWI count is non-
+  zero, the dial pad shows a tappable "voicemail / N new" row that fires
+  the carrier voicemail URI (no transcription, no carrier-private APIs).
 - Call log read straight from the system `CallLog.Calls` provider — no
   local mirror, no drift.
 - Full-screen incoming-call surface and active-call UI via `InCallService`
@@ -53,7 +58,7 @@ still-clock, still-contacts).
 |---|---|
 | `CALL_PHONE` | place outgoing calls via `TelecomManager.placeCall` |
 | `READ_CALL_LOG` | render the recents list. Telecom writes blocked-call entries on our behalf via `setRejectCall(true)` so we never need `WRITE_CALL_LOG`. |
-| `READ_CONTACTS` | resolve numbers → display names from `ContactsContract` |
+| `READ_CONTACTS` | resolve numbers → display names from `ContactsContract`; back the dial-pad search (T9/number filter) |
 | `READ_PHONE_STATE` | multi-SIM detection, in-call state for the UI |
 | `MANAGE_OWN_CALLS` | required for `InCallService` |
 | `ANSWER_PHONE_CALLS` | accept calls from the in-call UI (API 26+) |
@@ -63,15 +68,16 @@ No `INTERNET`. Verifiable in `app/src/main/AndroidManifest.xml`.
 
 ## build
 
-Standard Android Studio / Gradle. Requires JDK 21.
+Standard Android Studio / Gradle. Requires JDK 17+.
 
 ```
 ./gradlew :app:assembleDebug
 ./gradlew :app:installDebug
 ```
 
-`minSdk = 26`, `targetSdk = 36`. Tested on the AOSP Pixel 8a emulator;
-gauntlet hardware is real GrapheneOS Pixel 8 / 9.
+`minSdk = 26`, `targetSdk = 36`. Targets the AOSP Pixel 8a emulator and
+GrapheneOS Pixel 8 / 9; the carrier gauntlet (Verizon, T-Mobile, AT&T,
+Mint, Bluetooth round-trip) is reserved for 1.0 — see [SPEC.md](SPEC.md).
 
 After install, in **Settings → Apps → Default apps → Phone app**, choose
 "Still Dialer". The in-app settings screen exposes the same role request
@@ -110,8 +116,8 @@ timestamp,direction,number,name,duration_sec
 - **0.1** — dial pad, outbound calls, call log, default-dialer role.
 - **0.2** — `InCallService`, full-screen incoming UI, active-call UI.
 - **0.3** — `CallScreeningService`, block list, regex rules.
-- **0.4** — settings export, multi-SIM picker, README. _(this release)_
-- **0.5** — visual voicemail (count-only), contact search from dial pad.
+- **0.4** — settings export, multi-SIM picker, README.
+- **0.5** — voicemail-count surface, contact search from dial pad. _(this release)_
 - **1.0** — gauntlet pass on Verizon, T-Mobile, AT&T, Mint; speaker / mute
   / hold round-trip; screening doesn't swallow legitimate calls.
 

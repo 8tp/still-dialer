@@ -36,6 +36,7 @@ import dev.chuds.stilldialer.data.CallLogEntry
 import dev.chuds.stilldialer.data.CallLogRepository
 import dev.chuds.stilldialer.data.CallPlacer
 import dev.chuds.stilldialer.data.ContactNameResolver
+import dev.chuds.stilldialer.data.ContactsRepository
 import dev.chuds.stilldialer.data.CsvExporter
 import dev.chuds.stilldialer.data.DialerRoleHelper
 import dev.chuds.stilldialer.data.DialerSettings
@@ -44,6 +45,7 @@ import dev.chuds.stilldialer.data.PreferencesRepository
 import dev.chuds.stilldialer.data.ScreeningRule
 import dev.chuds.stilldialer.data.ScreeningRulesRepository
 import dev.chuds.stilldialer.data.SimRepository
+import dev.chuds.stilldialer.data.VoicemailCountRepository
 import dev.chuds.stilldialer.ui.blocklist.BlockListScreen
 import dev.chuds.stilldialer.ui.calllog.CallLogScreen
 import dev.chuds.stilldialer.ui.components.StillAction
@@ -84,6 +86,8 @@ fun StillDialerApp(
     val blockListRepository = remember(context) { BlockListRepository(context) }
     val screeningRulesRepository = remember(context) { ScreeningRulesRepository(context) }
     val preferencesRepository = remember(context) { PreferencesRepository(context) }
+    val voicemailRepository = remember(context) { VoicemailCountRepository(context) }
+    val contactsRepository = remember(context) { ContactsRepository(context) }
     val scope = rememberCoroutineScope()
 
     val settingsFlow = remember(preferencesRepository) {
@@ -122,8 +126,14 @@ fun StillDialerApp(
     val callLog by callLogFlow.collectAsState()
     val blocked by blockListRepository.blocked.collectAsState()
     val screeningRules by screeningRulesRepository.rules.collectAsState()
+    val voicemailCount by voicemailRepository.count.collectAsState()
 
     var route by remember { mutableStateOf<Route>(Route.DialPad) }
+
+    // Re-read MWI when the dial pad surfaces. There's no platform broadcast for the
+    // count, so refreshing on each return is the cheapest signal that lines up with
+    // when the user would notice an update.
+    LaunchedEffect(route) { if (route is Route.DialPad) voicemailRepository.refresh() }
 
     // Long-press selection on a call-log row.
     var longPressedEntry by remember { mutableStateOf<CallLogEntry?>(null) }
@@ -325,6 +335,8 @@ fun StillDialerApp(
                         isDefaultDialer = isDefaultDialer,
                         onRequestDefault = ::requestRole,
                         initialEntry = initialDialNumber,
+                        voicemailCount = voicemailCount,
+                        searchByDigits = { digits -> contactsRepository.searchByDigits(digits) },
                     )
 
                     Route.CallLog -> CallLogScreen(

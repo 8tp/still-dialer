@@ -75,7 +75,7 @@ Single scroll, six rows.
 - haptic feedback (toggle)
 - screening rules (opens `ScreeningRulesScreen`)
 - blocked numbers (opens `BlockListScreen`)
-- export call log (writes `still-dialer-YYYY-MM-DD.csv` to `Documents/`)
+- export call log (SAF picker, default suggested name `still-dialer-YYYY-MM-DD.csv`)
 
 ### `ScreeningRulesScreen`
 - List of regex/prefix rules, one per line, plus an `add` verb.
@@ -146,8 +146,7 @@ PSTN ConnectionService handle actual call routing. We just provide UI.
 | permission | why |
 |---|---|
 | `CALL_PHONE` | place outgoing calls |
-| `READ_CALL_LOG` | render call log |
-| `WRITE_CALL_LOG` | add screened/blocked entries |
+| `READ_CALL_LOG` | render call log. Telecom auto-writes `BLOCKED_TYPE` entries on our behalf when we return `setRejectCall(true)` — the screening service never inserts a call-log row directly, so `WRITE_CALL_LOG` isn't needed. |
 | `READ_CONTACTS` | resolve numbers → display names |
 | `READ_PHONE_STATE` | multi-SIM detection, in-call state for UI |
 | `MANAGE_OWN_CALLS` | required for InCallService |

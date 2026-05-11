@@ -14,14 +14,15 @@ import androidx.core.content.ContextCompat
 /**
  * Outbound-call entry point.
  *
- * 0.1 takes the simplest path that works: TelecomManager.placeCall. Telecom owns the
- * actual ConnectionService PSTN routing — we never touch the AudioManager, modem, or
- * carrier APIs directly.
+ * Telecom owns the actual ConnectionService PSTN routing — we never touch the
+ * AudioManager, modem, or carrier APIs directly. The simplest path that works is
+ * TelecomManager.placeCall.
  *
  * If CALL_PHONE is denied at runtime, fall back to ACTION_DIAL so the user lands in
  * a populated dial-screen instead of getting silently dropped.
  *
- * 0.4 lands a `simAccount` argument and threads in the saved default-SIM preference.
+ * Multi-SIM: callers pass a `PhoneAccountHandle` selected by SimRepository's picker
+ * (StillDialerApp gates this on >1 callable SIMs). Single-SIM devices pass `null`.
  */
 object CallPlacer {
 
