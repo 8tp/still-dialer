@@ -93,7 +93,7 @@ fun BlockListScreen(
                         if (entry.isNotBlank()) {
                             val normalized = NumberNormalizer.normalize(entry.trim())
                             if (normalized == null) {
-                                error = "use digits or +countrycode"
+                                error = "use +countrycode"
                             } else {
                                 onAdd(normalized)
                                 entry = ""

@@ -8,10 +8,9 @@ package dev.chuds.stilldialer.data
  *
  *   {"blocked": ["+15551234567", "+15552223333"]}
  *
- * On read we normalize to E.164 via PhoneNumberUtils.normalizeNumber so the UI can show
- * what the user typed but CallScreeningService's drop-decision works against canonical
- * strings. Lands fully wired in 0.3 — exposed already because the 0.1 settings shell
- * surfaces "blocked numbers" the same way still-sms does.
+ * On read we normalize to strict E.164 (`+countrycode`) so CallScreeningService's
+ * drop-decision works as an exact canonical set lookup. We deliberately do not infer
+ * country codes from national numbers.
  */
 
 import android.content.Context

@@ -1,6 +1,7 @@
 package dev.chuds.stilldialer.data
 
 object NumberNormalizer {
+    private val e164 = Regex("^\\+[1-9]\\d{1,14}$")
     private val ignoredSeparators = setOf(' ', '-', '.', '(', ')')
 
     fun normalize(raw: String): String? {
@@ -18,6 +19,6 @@ object NumberNormalizer {
         }
 
         val normalized = compact.toString()
-        return normalized.takeIf { it.any(Char::isDigit) }
+        return normalized.takeIf { e164.matches(it) }
     }
 }
