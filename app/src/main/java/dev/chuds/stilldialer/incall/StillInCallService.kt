@@ -19,10 +19,13 @@ package dev.chuds.stilldialer.incall
  */
 
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 import android.telecom.Call
 import android.telecom.CallAudioState
+import android.telecom.CallEndpoint
 import android.telecom.InCallService
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
@@ -80,13 +83,34 @@ class StillInCallService : InCallService() {
         nm.cancel(StillNotifications.NOTIF_ID_ONGOING)
     }
 
-    // Deprecated on API 34+ in favor of onCallEndpointChanged. Same comment as
-    // CallStateRepository.setSpeaker — defer migration until multi-endpoint surfaces.
-    @Deprecated("CallEndpoint API replaces this on API 34+ — see CallStateRepository.setSpeaker")
+    // Pre-API-34 audio-state callback. Telecom on API 26-33 calls this; on API 34+ it
+    // calls the three CallEndpoint callbacks below instead. We override both so the
+    // app is correct on every supported OS without duplicating state logic — each
+    // path forwards to the repository, which holds the legacy ROUTE_* bitmask shape
+    // InCallScreen reads.
+    @Deprecated("CallEndpoint API replaces this on API 34+ — see onCallEndpointChanged")
     override fun onCallAudioStateChanged(audioState: CallAudioState) {
         @Suppress("DEPRECATION")
         super.onCallAudioStateChanged(audioState)
         CallStateRepository.mergeAudioState(audioState)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    override fun onAvailableCallEndpointsChanged(availableEndpoints: List<CallEndpoint>) {
+        super.onAvailableCallEndpointsChanged(availableEndpoints)
+        CallStateRepository.mergeAvailableEndpoints(availableEndpoints)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    override fun onCallEndpointChanged(callEndpoint: CallEndpoint) {
+        super.onCallEndpointChanged(callEndpoint)
+        CallStateRepository.mergeCurrentEndpoint(callEndpoint)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    override fun onMuteStateChanged(isMuted: Boolean) {
+        super.onMuteStateChanged(isMuted)
+        CallStateRepository.mergeMute(isMuted)
     }
 
     private fun republish() {

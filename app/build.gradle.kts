@@ -16,8 +16,8 @@ android {
         applicationId = "dev.chuds.stilldialer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.5.1"
     }
 
     buildFeatures {
@@ -42,6 +42,12 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
+    // material-icons-extended ships the canonical monochrome glyph set used by the
+    // in-call surface (Mic, Dialpad, VolumeUp, CallEnd, ...). Adds ~10 MB to the debug
+    // APK; R8 in release strips unused icons so production growth is negligible. We
+    // render via androidx.compose.material3.Icon, which is just SVG path drawing — no
+    // ripple, no pact violation.
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.datastore:datastore-preferences:1.2.1")

@@ -23,6 +23,8 @@ import android.os.SystemClock
 import android.telecom.CallAudioState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -35,7 +37,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -215,20 +231,26 @@ private fun Footer(snapshot: InCallSnapshot, onOpenKeypad: () -> Unit) {
 
 @Composable
 private fun RingingActions() {
+    // Mirror the active footer's two-row shape: audio-route pills sit on top, the
+    // emphasized accept / decline pair below. Both are CallEnd / Call glyphs so the
+    // user reads the action by glyph alone — the labels are reinforcement, not the
+    // primary signal.
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StillVerb(
+        IconPill(
+            icon = Icons.Filled.CallEnd,
             label = "decline",
             onClick = { CallStateRepository.decline() },
-            bordered = true,
+            emphasized = true,
         )
-        StillVerb(
+        IconPill(
+            icon = Icons.Filled.Call,
             label = "answer",
             onClick = { CallStateRepository.answer() },
-            bordered = true,
+            emphasized = true,
         )
     }
 }
@@ -239,10 +261,11 @@ private fun DialingActions() {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Center,
     ) {
-        StillVerb(
+        IconPill(
+            icon = Icons.Filled.CallEnd,
             label = "hang up",
             onClick = { CallStateRepository.hangUp() },
-            bordered = true,
+            emphasized = true,
         )
     }
 }
@@ -254,15 +277,16 @@ private fun HoldingActions() {
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StillVerb(
+        IconPill(
+            icon = Icons.Filled.PlayArrow,
             label = "resume",
             onClick = { CallStateRepository.resume() },
-            bordered = true,
         )
-        StillVerb(
+        IconPill(
+            icon = Icons.Filled.CallEnd,
             label = "hang up",
             onClick = { CallStateRepository.hangUp() },
-            bordered = true,
+            emphasized = true,
         )
     }
 }
@@ -270,39 +294,96 @@ private fun HoldingActions() {
 @Composable
 private fun ActiveActions(snapshot: InCallSnapshot, onOpenKeypad: () -> Unit) {
     val speakerOn = (snapshot.audioRoute and CallAudioState.ROUTE_SPEAKER) != 0
-    // Two-row layout: prevents the longest combined string ("unmute / keypad / earpiece /
-    // hang up") from spilling on a 411dp Pixel device. Top row = audio controls, bottom
-    // row = a single bordered "hang up" verb so it gets visual weight.
+    // Conventional in-call layout: row of three audio-route pills (mute / keypad /
+    // speaker), then an emphasized hang-up pill below. Each pill is a 64dp rounded
+    // hairline rectangle with a 24dp glyph stacked over the lowercase label — same
+    // lexicon as the rest of the family, just denser in this surface where the user
+    // wants thumb targets at a glance.
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StillVerb(
+            IconPill(
+                icon = if (snapshot.isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
                 label = if (snapshot.isMuted) "unmute" else "mute",
                 onClick = { CallStateRepository.toggleMute() },
-                bordered = true,
+                active = snapshot.isMuted,
             )
-            StillVerb(
+            IconPill(
+                icon = Icons.Filled.Dialpad,
                 label = "keypad",
                 onClick = onOpenKeypad,
-                bordered = true,
             )
-            StillVerb(
+            IconPill(
+                icon = if (speakerOn) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
                 label = if (speakerOn) "earpiece" else "speaker",
                 onClick = { CallStateRepository.setSpeaker(!speakerOn) },
-                bordered = true,
+                active = speakerOn,
             )
         }
-        StillVerb(
+        IconPill(
+            icon = Icons.Filled.CallEnd,
             label = "hang up",
             onClick = { CallStateRepository.hangUp() },
-            bordered = true,
+            emphasized = true,
+        )
+    }
+}
+
+/**
+ * Round-rect hairline pill with a glyph stacked over a lowercase label.
+ *
+ * `emphasized = true` makes the pill wider — used for hang-up / answer / decline so
+ * they read as the primary action without us reaching for color (we're monochrome).
+ *
+ * `active = true` flips the glyph + label color from MutedWhite to SoftWhite, used
+ * for toggleable controls (mute when muted, speaker when on speaker) so the current
+ * state reads at a glance.
+ */
+@Composable
+private fun IconPill(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    emphasized: Boolean = false,
+    active: Boolean = false,
+) {
+    val source = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(20.dp)
+    val width = if (emphasized) 168.dp else 96.dp
+    val tint = if (active || emphasized) StillColors.SoftWhite else StillColors.MutedWhite
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .width(width)
+            .height(72.dp)
+            .border(1.dp, StillColors.Hairline, shape)
+            .clickable(
+                interactionSource = source,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(vertical = 10.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(24.dp),
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = label,
+            style = StillTypography.Caption,
+            color = tint,
+            textAlign = TextAlign.Center,
         )
     }
 }

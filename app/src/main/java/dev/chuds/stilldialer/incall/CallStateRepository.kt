@@ -23,9 +23,14 @@ package dev.chuds.stilldialer.incall
  *   That decision lives in SPEC §"Multi-call handling".
  */
 
+import android.os.Build
+import android.os.OutcomeReceiver
 import android.telecom.Call
 import android.telecom.CallAudioState
+import android.telecom.CallEndpoint
+import android.telecom.CallEndpointException
 import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,12 +68,29 @@ object CallStateRepository {
     @Volatile
     private var serviceRef: WeakReference<StillInCallService>? = null
 
+    // CallEndpoint state (API 34+ path). We keep the live list of available endpoints
+    // and the current one so setSpeaker() can pick the right CallEndpoint to request
+    // without re-querying the service. Empty / null on pre-34 devices, where the
+    // setAudioRoute fallback runs instead.
+    @Volatile
+    private var availableEndpoints: List<CallEndpoint> = emptyList()
+
+    @Volatile
+    private var currentEndpoint: CallEndpoint? = null
+
+    // Single-thread executor for requestCallEndpointChange's OutcomeReceiver. Telecom
+    // posts the receiver back here; we don't need parallelism since route changes are
+    // serialized by the user tapping a verb.
+    private val endpointExecutor by lazy { Executors.newSingleThreadExecutor() }
+
     internal fun bindService(service: StillInCallService) {
         serviceRef = WeakReference(service)
     }
 
     internal fun unbindService(service: StillInCallService) {
         if (serviceRef?.get() === service) serviceRef = null
+        availableEndpoints = emptyList()
+        currentEndpoint = null
     }
 
     internal fun onPrimaryCall(call: Call?, snapshot: InCallSnapshot?) {
@@ -76,6 +98,7 @@ object CallStateRepository {
         _snapshot.value = snapshot
     }
 
+    /** Pre-API-34 audio-state callback. Gives us mute + route + supported routes in one shot. */
     internal fun mergeAudioState(state: CallAudioState) {
         _snapshot.update { current ->
             current?.copy(
@@ -84,6 +107,29 @@ object CallStateRepository {
                 supportedRoutes = state.supportedRouteMask,
             )
         }
+    }
+
+    /**
+     * API 34+ available-endpoints callback. We translate to the legacy ROUTE_* bitmask
+     * so InCallScreen's existing speaker check (`audioRoute and ROUTE_SPEAKER`) keeps
+     * working without touching the UI layer.
+     */
+    internal fun mergeAvailableEndpoints(endpoints: List<CallEndpoint>) {
+        availableEndpoints = endpoints
+        val mask = endpoints.fold(0) { acc, ep -> acc or endpointTypeToRouteBit(ep.endpointType) }
+        _snapshot.update { current -> current?.copy(supportedRoutes = mask) }
+    }
+
+    /** API 34+ current-endpoint callback. */
+    internal fun mergeCurrentEndpoint(endpoint: CallEndpoint) {
+        currentEndpoint = endpoint
+        val bit = endpointTypeToRouteBit(endpoint.endpointType)
+        _snapshot.update { current -> current?.copy(audioRoute = bit) }
+    }
+
+    /** API 34+ mute callback (split out from CallAudioState). */
+    internal fun mergeMute(isMuted: Boolean) {
+        _snapshot.update { current -> current?.copy(isMuted = isMuted) }
     }
 
     // ---- Actions invoked from the InCallScreen ----
@@ -124,11 +170,33 @@ object CallStateRepository {
 
     fun setSpeaker(on: Boolean) {
         val service = serviceRef?.get() ?: return
+        val targetType = if (on) CallEndpoint.TYPE_SPEAKER else CallEndpoint.TYPE_EARPIECE
+
+        // API 34+ path: pick the matching CallEndpoint from the live list, then ask
+        // Telecom to switch via requestCallEndpointChange. The OutcomeReceiver is
+        // mostly informational — the actual UI update lands in onCallEndpointChanged.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val endpoint = availableEndpoints.firstOrNull { it.endpointType == targetType }
+            if (endpoint != null) {
+                runCatching {
+                    service.requestCallEndpointChange(
+                        endpoint,
+                        endpointExecutor,
+                        object : OutcomeReceiver<Void, CallEndpointException> {
+                            override fun onResult(result: Void?) = Unit
+                            override fun onError(error: CallEndpointException) = Unit
+                        },
+                    )
+                }
+                return
+            }
+            // No matching endpoint (target route unavailable on this device right now).
+            // Fall through to the legacy path as a last resort — Telecom may still
+            // honor the route bitmask even on API 34+.
+        }
+
+        @Suppress("DEPRECATION")
         val target = if (on) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_EARPIECE
-        // setAudioRoute is deprecated on API 34+ in favor of requestCallEndpointChange,
-        // which requires enumerating CallEndpoints first. The legacy method still works
-        // and is what every shipping dialer uses; migration is parked for a later
-        // milestone where multi-route + Bluetooth selection is the actual feature.
         @Suppress("DEPRECATION")
         service.setAudioRoute(target)
     }
@@ -141,5 +209,23 @@ object CallStateRepository {
         // playDtmf on press and the Telecom side wraps the stop. Calling stopDtmfTone
         // here is a no-op if no tone is playing.
         call.stopDtmfTone()
+    }
+
+    /**
+     * Map a CallEndpoint type to the legacy CallAudioState.ROUTE_* bit.
+     *
+     * The two enums use different numeric encodings — CallEndpoint uses sequential ints
+     * (1..5), CallAudioState uses a bitmask (1, 2, 4, 8, 16). InCallScreen consumes the
+     * bitmask shape, so all incoming endpoint events translate to that. TYPE_STREAMING
+     * and TYPE_UNKNOWN have no CallAudioState equivalent — return 0 (the "unknown
+     * route" sentinel the snapshot already carries).
+     */
+    @Suppress("DEPRECATION")
+    private fun endpointTypeToRouteBit(type: Int): Int = when (type) {
+        CallEndpoint.TYPE_EARPIECE -> CallAudioState.ROUTE_EARPIECE
+        CallEndpoint.TYPE_SPEAKER -> CallAudioState.ROUTE_SPEAKER
+        CallEndpoint.TYPE_BLUETOOTH -> CallAudioState.ROUTE_BLUETOOTH
+        CallEndpoint.TYPE_WIRED_HEADSET -> CallAudioState.ROUTE_WIRED_HEADSET
+        else -> 0
     }
 }
