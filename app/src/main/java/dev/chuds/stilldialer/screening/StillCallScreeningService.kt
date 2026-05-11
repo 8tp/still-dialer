@@ -9,7 +9,8 @@ package dev.chuds.stilldialer.screening
  *                                      (skipCallLog = false: blocked entries still appear in
  *                                      the recents list as "blocked")
  *   matches a rule (action=reject)  -> same as block list
- *   matches a rule (action=silence) -> setSilenceCall(true) — rings on but no sound
+ *   matches a rule (action=silence) -> API 29+: setSilenceCall(true); API 26-28:
+ *                                      block without reject and keep notification/log
  *   number ∈ contacts               -> default (no flags) — ring as usual
  *   otherwise                       -> default (no flags)
  *
@@ -70,11 +71,7 @@ class StillCallScreeningService : CallScreeningService() {
         val rules = rulesRepo.freshFromDisk()
         val matched = rules.firstOrNull { ruleMatches(it, raw = handle, normalized = normalized) }
         if (matched != null) {
-            val response = when (matched.action) {
-                ScreeningAction.Reject -> blockResponse()
-                ScreeningAction.Silence -> silenceResponse()
-            }
-            respondToCall(callDetails, response)
+            respondToCall(callDetails, screeningResponseFor(matched.action))
             return
         }
 
@@ -89,22 +86,11 @@ class StillCallScreeningService : CallScreeningService() {
         respondToCall(callDetails, CallResponse.Builder().build())
     }
 
-    private fun blockResponse(): CallResponse = CallResponse.Builder()
-        .setDisallowCall(true)
-        .setRejectCall(true)
-        .setSkipNotification(true)
-        // setSkipCallLog(false): blocked rows still land in the recents list so the
-        // user can audit what was dropped and unblock false positives.
-        .setSkipCallLog(false)
-        .build()
+    private fun blockResponse(): CallResponse =
+        screeningResponseFor(ScreeningAction.Reject)
 
-    private fun silenceResponse(): CallResponse {
-        val builder = CallResponse.Builder()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setSilenceCall(true)
-        }
-        return builder.build()
-    }
+    private fun screeningResponseFor(action: ScreeningAction): CallResponse =
+        screeningResponsePlan(action).toCallResponse()
 
     private fun ruleMatches(rule: ScreeningRule, raw: String?, normalized: String?): Boolean {
         if (raw == null && normalized == null) return false
@@ -112,4 +98,50 @@ class StillCallScreeningService : CallScreeningService() {
         return (raw != null && regex.containsMatchIn(raw)) ||
             (normalized != null && regex.containsMatchIn(normalized))
     }
+}
+
+internal data class ScreeningResponsePlan(
+    val disallowCall: Boolean = false,
+    val rejectCall: Boolean = false,
+    val silenceCall: Boolean = false,
+    val skipCallLog: Boolean = false,
+    val skipNotification: Boolean = false,
+)
+
+internal fun screeningResponsePlan(
+    action: ScreeningAction,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+): ScreeningResponsePlan = when (action) {
+    ScreeningAction.Reject -> ScreeningResponsePlan(
+        disallowCall = true,
+        rejectCall = true,
+        // setSkipCallLog(false): blocked rows still land in the recents list so the
+        // user can audit what was dropped and unblock false positives.
+        skipCallLog = false,
+        skipNotification = true,
+    )
+    ScreeningAction.Silence -> if (sdkInt >= Build.VERSION_CODES.Q) {
+        ScreeningResponsePlan(silenceCall = true)
+    } else {
+        // Android 8/9 have no CallScreeningService silence API. The least-surprising
+        // fallback is to stop the ring while still leaving an auditable notification/log.
+        ScreeningResponsePlan(
+            disallowCall = true,
+            rejectCall = false,
+            skipCallLog = false,
+            skipNotification = false,
+        )
+    }
+}
+
+private fun ScreeningResponsePlan.toCallResponse(): CallScreeningService.CallResponse {
+    val builder = CallScreeningService.CallResponse.Builder()
+        .setDisallowCall(disallowCall)
+        .setRejectCall(rejectCall)
+        .setSkipCallLog(skipCallLog)
+        .setSkipNotification(skipNotification)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && silenceCall) {
+        builder.setSilenceCall(true)
+    }
+    return builder.build()
 }

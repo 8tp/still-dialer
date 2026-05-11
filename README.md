@@ -30,7 +30,7 @@ It declares no internet permission. It ships no analytics. It depends on neither
 - A **voicemail-waiting count surface** — when the carrier's MWI count is non-zero, the dial pad shows a tappable `voicemail / N new` row that fires the carrier voicemail URI. No transcription, no carrier-private APIs.
 - A **`CallScreeningService`** with two policies, both hot-reloaded from disk on every inbound call:
   - **block list** — exact-match on E.164-normalized numbers; matched calls are silently logged and dropped.
-  - **screening rules** — regex patterns with `silence` (rings on, no sound) or `reject` (logged + dropped) actions; importable from plaintext via SAF.
+  - **screening rules** — regex patterns with `silence` or `reject` actions; importable from plaintext via SAF. On Android 10+ `silence` keeps the call visible but mutes the ringtone; on Android 8/9 the platform has no silence API, so Still blocks the call without reject and leaves the log/notification visible.
 - **CSV export** of the call log (`still-dialer-YYYY-MM-DD.csv`) via SAF — `cat`-able by design.
 - A **multi-SIM picker** on devices with more than one call-capable subscription.
 - **Default-dialer role request** via `RoleManager.ROLE_DIALER` on API 29+, falling back to `ACTION_CHANGE_DEFAULT_DIALER` below that. A persistent banner explains why the role is required when it isn't held; a `make default dialer` row in settings re-prompts.
