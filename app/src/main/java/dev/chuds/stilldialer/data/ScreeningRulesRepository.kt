@@ -53,7 +53,7 @@ class ScreeningRulesRepository private constructor(
     constructor(context: Context) : this(File(context.applicationContext.filesDir, "screening-rules.json"))
     internal constructor(filesRoot: File, marker: Unit = Unit) : this(File(filesRoot, "screening-rules.json"))
 
-    private val diskLock = lockFor(file)
+    private val diskLock = DISK_LOCK
     private val _state = MutableStateFlow<List<ScreeningRule>>(emptyList())
     val rules: StateFlow<List<ScreeningRule>> = _state.asStateFlow()
 
@@ -117,13 +117,7 @@ class ScreeningRulesRepository private constructor(
     }
 
     companion object {
-        private val locks = mutableMapOf<String, Any>()
-
-        @Synchronized
-        private fun lockFor(file: File): Any {
-            val key = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
-            return locks.getOrPut(key) { Any() }
-        }
+        private val DISK_LOCK = Any()
     }
 }
 
