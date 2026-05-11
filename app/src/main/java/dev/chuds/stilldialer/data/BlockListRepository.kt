@@ -30,7 +30,7 @@ class BlockListRepository private constructor(
     constructor(context: Context) : this(File(context.applicationContext.filesDir, "blocked.json"))
     internal constructor(filesRoot: File, marker: Unit = Unit) : this(File(filesRoot, "blocked.json"))
 
-    private val diskLock = lockFor(file)
+    private val diskLock = DISK_LOCK
     private val _state = MutableStateFlow<Set<String>>(emptySet())
     val blocked: StateFlow<Set<String>> = _state.asStateFlow()
 
@@ -64,8 +64,10 @@ class BlockListRepository private constructor(
 
     /** Hot-path check for CallScreeningService. */
     fun isBlocked(rawAddress: String?): Boolean {
-        val n = rawAddress?.let { normalize(it) } ?: return false
-        return _state.value.contains(n)
+        val raw = rawAddress?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val blocked = _state.value
+        normalize(raw)?.let { if (blocked.contains(it)) return true }
+        return NumberNormalizer.numericEquivalents(raw).any(blocked::contains)
     }
 
     /**
@@ -114,12 +116,6 @@ class BlockListRepository private constructor(
     }
 
     companion object {
-        private val locks = mutableMapOf<String, Any>()
-
-        @Synchronized
-        private fun lockFor(file: File): Any {
-            val key = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
-            return locks.getOrPut(key) { Any() }
-        }
+        private val DISK_LOCK = Any()
     }
 }

@@ -2,6 +2,7 @@ package dev.chuds.stilldialer.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NumberNormalizerTest {
@@ -34,5 +35,29 @@ class NumberNormalizerTest {
         assertNull(NumberNormalizer.normalize("+15551234567;ext=8"))
         assertNull(NumberNormalizer.normalize("555-123-4567x8"))
         assertNull(NumberNormalizer.normalize("1+5551234567"))
+    }
+
+    @Test
+    fun numericEquivalents_returnsE164AndBareDigitsForBothInputForms() {
+        assertEquals(
+            setOf("+15551234567", "15551234567"),
+            NumberNormalizer.numericEquivalents("+15551234567"),
+        )
+        assertEquals(
+            setOf("+15551234567", "15551234567"),
+            NumberNormalizer.numericEquivalents("15551234567"),
+        )
+        assertEquals(
+            setOf("+15551234567", "15551234567"),
+            NumberNormalizer.numericEquivalents("+1 (555) 123-4567"),
+        )
+    }
+
+    @Test
+    fun numericEquivalents_rejectsAlphanumericAndEmbeddedInput() {
+        assertTrue(NumberNormalizer.numericEquivalents("not a number").isEmpty())
+        assertTrue(NumberNormalizer.numericEquivalents("from:+15551234567").isEmpty())
+        assertTrue(NumberNormalizer.numericEquivalents("").isEmpty())
+        assertTrue(NumberNormalizer.numericEquivalents("+0123456789").isEmpty())
     }
 }
