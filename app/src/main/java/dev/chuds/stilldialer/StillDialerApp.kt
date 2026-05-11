@@ -38,12 +38,15 @@ import dev.chuds.stilldialer.data.DialerRoleHelper
 import dev.chuds.stilldialer.data.DialerSettings
 import dev.chuds.stilldialer.data.FontPreset
 import dev.chuds.stilldialer.data.PreferencesRepository
+import dev.chuds.stilldialer.data.ScreeningRule
+import dev.chuds.stilldialer.data.ScreeningRulesRepository
 import dev.chuds.stilldialer.ui.blocklist.BlockListScreen
 import dev.chuds.stilldialer.ui.calllog.CallLogScreen
 import dev.chuds.stilldialer.ui.components.StillAction
 import dev.chuds.stilldialer.ui.components.StillActionSheet
 import dev.chuds.stilldialer.ui.components.rememberHapticsPerformer
 import dev.chuds.stilldialer.ui.dialpad.DialPadScreen
+import dev.chuds.stilldialer.ui.screening.ScreeningRulesScreen
 import dev.chuds.stilldialer.ui.settings.SettingsScreen
 import dev.chuds.stilldialer.ui.theme.LocalHaptics
 import dev.chuds.stilldialer.ui.theme.LocalStillTypography
@@ -58,6 +61,7 @@ private sealed interface Route {
     data object CallLog : Route
     data object Settings : Route
     data object BlockList : Route
+    data object Screening : Route
 }
 
 @Composable
@@ -72,6 +76,7 @@ fun StillDialerApp(
         CallLogRepository(context, contactResolver)
     }
     val blockListRepository = remember(context) { BlockListRepository(context) }
+    val screeningRulesRepository = remember(context) { ScreeningRulesRepository(context) }
     val preferencesRepository = remember(context) { PreferencesRepository(context) }
     val scope = rememberCoroutineScope()
 
@@ -110,6 +115,7 @@ fun StillDialerApp(
     }
     val callLog by callLogFlow.collectAsState()
     val blocked by blockListRepository.blocked.collectAsState()
+    val screeningRules by screeningRulesRepository.rules.collectAsState()
 
     var route by remember { mutableStateOf<Route>(Route.DialPad) }
 
@@ -120,7 +126,7 @@ fun StillDialerApp(
     BackHandler(enabled = route !is Route.DialPad) {
         route = when (route) {
             Route.CallLog, Route.Settings -> Route.DialPad
-            Route.BlockList -> Route.Settings
+            Route.BlockList, Route.Screening -> Route.Settings
             Route.DialPad -> Route.DialPad
         }
     }
@@ -148,6 +154,44 @@ fun StillDialerApp(
         ActivityResultContracts.StartActivityForResult(),
     ) {
         isDefaultDialer = DialerRoleHelper.isDefault(activityContext)
+    }
+
+    // SAF picker for plaintext rule import. Format: one rule per line, optionally
+    // "<pattern>  <action>" (whitespace-separated). Lines without an action default to
+    // silence — the safer side for an opaque imported list. Comment lines (`#…`) and
+    // blanks are skipped.
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                activityContext.contentResolver.openInputStream(uri)?.use { stream ->
+                    val text = stream.bufferedReader().readText()
+                    val parsed = text.lineSequence()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() && !it.startsWith("#") }
+                        .mapNotNull { line ->
+                            val parts = line.split(Regex("\\s+"), limit = 2)
+                            val pattern = parts[0].takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                            val action = parts.getOrNull(1)?.lowercase()?.trim()
+                            ScreeningRule(
+                                pattern = pattern,
+                                action = if (action == "reject") {
+                                    dev.chuds.stilldialer.data.ScreeningAction.Reject
+                                } else dev.chuds.stilldialer.data.ScreeningAction.Silence,
+                            )
+                        }
+                        .toList()
+                    if (parsed.isNotEmpty()) {
+                        screeningRulesRepository.replaceAll(
+                            (screeningRulesRepository.rules.value + parsed)
+                                .distinctBy { it.pattern to it.action },
+                        )
+                    }
+                }
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -234,6 +278,21 @@ fun StillDialerApp(
                         onBack = { route = Route.DialPad },
                     )
 
+                    Route.Screening -> ScreeningRulesScreen(
+                        rules = screeningRules,
+                        onAdd = { rule ->
+                            scope.launch { screeningRulesRepository.add(rule) }
+                        },
+                        onRemove = { pattern ->
+                            scope.launch { screeningRulesRepository.remove(pattern) }
+                        },
+                        // "*/*" instead of "text/plain" so the system picker shows
+                        // text files saved by file managers that report
+                        // application/octet-stream for .txt (most of them).
+                        onImport = { importLauncher.launch("*/*") },
+                        onBack = { route = Route.Settings },
+                    )
+
                     Route.Settings -> SettingsScreen(
                         settings = settings,
                         isDefaultDialer = isDefaultDialer,
@@ -256,6 +315,7 @@ fun StillDialerApp(
                             scope.launch { preferencesRepository.setHapticsEnabled(!settings.hapticsEnabled) }
                         },
                         onOpenBlockList = { route = Route.BlockList },
+                        onOpenScreening = { route = Route.Screening },
                         onRequestDefault = ::requestRole,
                         onBack = { route = Route.DialPad },
                     )

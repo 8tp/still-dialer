@@ -21,7 +21,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,8 +32,14 @@ class BlockListRepository(context: Context) {
     val blocked: StateFlow<Set<String>> = _state.asStateFlow()
 
     init {
-        // Cheap: a few hundred bytes of JSON. Loaded once on construction, kept in memory.
-        runBlocking(Dispatchers.IO) { loadFromDisk() }
+        // Cheap (a few hundred bytes of JSON), but we still hop off the constructor's
+        // thread so the call site — usually a Compose setContent on the main thread —
+        // never blocks on disk. Editor screens collect the StateFlow, so the disk
+        // contents land on the next recomposition (sub-millisecond in practice).
+        // CallScreeningService doesn't depend on this — it explicitly calls
+        // freshFromDisk() on every onScreenCall, which is synchronous on its binder
+        // thread.
+        Thread { loadFromDisk() }.start()
     }
 
     suspend fun add(rawAddress: String) = withContext(Dispatchers.IO) {
@@ -56,6 +61,16 @@ class BlockListRepository(context: Context) {
         val n = rawAddress?.let { normalize(it) } ?: return false
         return _state.value.contains(n)
     }
+
+    /**
+     * Re-read the block list from disk and update in-memory state. Called by
+     * StillCallScreeningService.onScreenCall (running on a binder thread) so a
+     * number added through the BlockList editor takes effect on the very next
+     * inbound call, even if the screening service is already bound and the
+     * editor lives in a different repository instance. Synchronous because the
+     * call site is already off-main and the file is a few hundred bytes.
+     */
+    fun freshFromDisk() = loadFromDisk()
 
     /** Exposed for screens that want a synchronously-readable snapshot. */
     fun snapshot(): Set<String> = _state.value

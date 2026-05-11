@@ -38,6 +38,7 @@ fun SettingsScreen(
     onToggle24h: () -> Unit,
     onToggleHaptics: () -> Unit,
     onOpenBlockList: () -> Unit,
+    onOpenScreening: () -> Unit,
     onRequestDefault: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -98,6 +99,13 @@ fun SettingsScreen(
                     title = "haptic feedback",
                     subtitle = if (settings.hapticsEnabled) "on" else "off",
                     onClick = onToggleHaptics,
+                )
+                StillDivider()
+
+                StillMenuItem(
+                    title = "screening rules",
+                    subtitle = "regex patterns + silence/reject actions",
+                    onClick = onOpenScreening,
                 )
                 StillDivider()
 

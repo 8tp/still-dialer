@@ -1,23 +1,108 @@
 package dev.chuds.stilldialer.screening
 
+/*
+ * Real StillCallScreeningService — replaces the 0.1 stub.
+ *
+ * Decision matrix per SPEC §call screening:
+ *
+ *   number ∈ block list             -> setDisallowCall + setRejectCall + setSkipNotification
+ *                                      (skipCallLog = false: blocked entries still appear in
+ *                                      the recents list as "blocked")
+ *   matches a rule (action=reject)  -> same as block list
+ *   matches a rule (action=silence) -> setSilenceCall(true) — rings on but no sound
+ *   number ∈ contacts               -> default (no flags) — ring as usual
+ *   otherwise                       -> default (no flags)
+ *
+ * Both repositories are constructed per service bind. Telecom keeps the screening
+ * service alive briefly between calls, so a fresh repository each time is the
+ * cheapest correct strategy and matches the SPEC requirement that rule edits hot-reload
+ * "without restarting the screening service" — every onScreenCall calls
+ * `freshFromDisk()` to pick up edits the editor flushed.
+ *
+ * Match strategy:
+ *   1. Normalize the inbound handle to E.164 via PhoneNumberUtils.normalizeNumber.
+ *   2. Block list comparison is exact (E.164-normalized).
+ *   3. Rule comparison runs each rule's pattern as a Kotlin Regex against the normalized
+ *      string AND the raw string, so the user can author patterns the way they think
+ *      ("^800" matches both "8005551212" and "+18005551212"). Invalid regexes are
+ *      swallowed — the rule simply doesn't match.
+ */
+
 import android.telecom.Call
 import android.telecom.CallScreeningService
+import android.telephony.PhoneNumberUtils
+import dev.chuds.stilldialer.data.BlockListRepository
+import dev.chuds.stilldialer.data.ContactNameResolver
+import dev.chuds.stilldialer.data.ScreeningAction
+import dev.chuds.stilldialer.data.ScreeningRule
+import dev.chuds.stilldialer.data.ScreeningRulesRepository
 
-/**
- * Stub CallScreeningService for 0.1.
- *
- * The manifest must declare a CallScreeningService for RoleManager.ROLE_DIALER to accept
- * us. 0.1 returns the empty default response (no disallow / silence / skip flags set),
- * meaning every call rings normally. The real block-list + regex-rule wiring lands in
- * 0.3 — at which point this file consumes BlockListRepository + ScreeningRulesRepository
- * and reloads them on every onScreenCall (cheap; the files are small).
- */
 class StillCallScreeningService : CallScreeningService() {
 
+    private lateinit var blockList: BlockListRepository
+    private lateinit var rulesRepo: ScreeningRulesRepository
+    private lateinit var contactResolver: ContactNameResolver
+
+    override fun onCreate() {
+        super.onCreate()
+        blockList = BlockListRepository(applicationContext)
+        rulesRepo = ScreeningRulesRepository(applicationContext)
+        contactResolver = ContactNameResolver(applicationContext)
+    }
+
     override fun onScreenCall(callDetails: Call.Details) {
-        // 0.3: load BlockListRepository + ScreeningRulesRepository, evaluate against the
-        // E.164-normalized handle, and assemble a CallResponse with the matching
-        // setDisallowCall / setSilenceCall flags.
+        val handle = callDetails.handle?.schemeSpecificPart
+        val normalized = handle?.let { PhoneNumberUtils.normalizeNumber(it) }
+
+        // Block list check first — it's the highest-confidence drop and a single hash lookup.
+        // freshFromDisk reloads the on-disk JSON each call so adds from the BlockList editor
+        // take effect immediately even if the screening service is already bound.
+        blockList.freshFromDisk()
+        if (handle != null && blockList.isBlocked(handle)) {
+            respondToCall(callDetails, blockResponse())
+            return
+        }
+
+        // Rule evaluation. Reload from disk so editor edits hot-apply without a service
+        // restart. List is small (single-digit rules in practice) so the read is cheap.
+        val rules = rulesRepo.freshFromDisk()
+        val matched = rules.firstOrNull { ruleMatches(it, raw = handle, normalized = normalized) }
+        if (matched != null) {
+            val response = when (matched.action) {
+                ScreeningAction.Reject -> blockResponse()
+                ScreeningAction.Silence -> CallResponse.Builder()
+                    .setSilenceCall(true)
+                    .build()
+            }
+            respondToCall(callDetails, response)
+            return
+        }
+
+        // Contact lookup — no special flags needed, but called out in SPEC because some
+        // future work (e.g. "silence unknown callers" mode) will branch here. For 0.3
+        // this is just a no-op early-return path that matches the spec's stated logic.
+        if (handle != null && contactResolver.displayName(handle) != null) {
+            respondToCall(callDetails, CallResponse.Builder().build())
+            return
+        }
+
+        // Unknown number, no rule match — default ring.
         respondToCall(callDetails, CallResponse.Builder().build())
+    }
+
+    private fun blockResponse(): CallResponse = CallResponse.Builder()
+        .setDisallowCall(true)
+        .setRejectCall(true)
+        .setSkipNotification(true)
+        // setSkipCallLog(false): blocked rows still land in the recents list so the
+        // user can audit what was dropped and unblock false positives.
+        .setSkipCallLog(false)
+        .build()
+
+    private fun ruleMatches(rule: ScreeningRule, raw: String?, normalized: String?): Boolean {
+        if (raw == null && normalized == null) return false
+        val regex = runCatching { Regex(rule.pattern) }.getOrNull() ?: return false
+        return (raw != null && regex.containsMatchIn(raw)) ||
+            (normalized != null && regex.containsMatchIn(normalized))
     }
 }
