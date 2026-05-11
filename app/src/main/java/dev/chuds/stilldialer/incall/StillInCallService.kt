@@ -133,17 +133,17 @@ class StillInCallService : InCallService() {
             ?: handle
             ?: "unknown"
 
-        val current = CallStateRepository.snapshot.value
+        val audio = CallStateRepository.audioProjection()
         val snapshot = InCallSnapshot(
             displayName = displayName,
             number = handle,
             state = state,
             startedAtElapsedMs = activeStartedAtMs[call],
-            isMuted = current?.isMuted == true,
-            audioRoute = current?.audioRoute ?: 0,
-            supportedRoutes = current?.supportedRoutes ?: 0,
-            bluetoothEndpoints = current?.bluetoothEndpoints ?: emptyList(),
-            currentBluetoothName = current?.currentBluetoothName,
+            isMuted = audio.isMuted,
+            audioRoute = audio.audioRoute,
+            supportedRoutes = audio.supportedRoutes,
+            bluetoothEndpoints = audio.bluetoothEndpoints,
+            currentBluetoothName = audio.currentBluetoothName,
         )
         CallStateRepository.onPrimaryCall(call, snapshot)
 

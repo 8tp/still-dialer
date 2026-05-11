@@ -82,6 +82,14 @@ data class BluetoothEndpoint(val identifier: String, val name: String) {
 object CallStateRepository {
     private const val DTMF_TONE_MS = 160L
 
+    internal data class CallAudioProjection(
+        val isMuted: Boolean,
+        val audioRoute: Int,
+        val supportedRoutes: Int,
+        val bluetoothEndpoints: List<BluetoothEndpoint>,
+        val currentBluetoothName: String?,
+    )
+
     private val _snapshot = MutableStateFlow<InCallSnapshot?>(null)
     val snapshot: StateFlow<InCallSnapshot?> = _snapshot.asStateFlow()
 
@@ -101,6 +109,21 @@ object CallStateRepository {
     @Volatile
     private var currentEndpoint: CallEndpoint? = null
 
+    @Volatile
+    private var lastIsMuted = false
+
+    @Volatile
+    private var lastAudioRoute = 0
+
+    @Volatile
+    private var lastSupportedRoutes = 0
+
+    @Volatile
+    private var lastBluetoothEndpoints: List<BluetoothEndpoint> = emptyList()
+
+    @Volatile
+    private var lastCurrentBluetoothName: String? = null
+
     private val dtmfHandler = Handler(Looper.getMainLooper())
 
     @Volatile
@@ -119,12 +142,22 @@ object CallStateRepository {
         if (serviceRef?.get() === service) serviceRef = null
         availableEndpoints = emptyList()
         currentEndpoint = null
+        resetAudioProjection()
     }
 
     internal fun onPrimaryCall(call: Call?, snapshot: InCallSnapshot?) {
+        if (call == null && snapshot == null) resetAudioProjection()
         currentCall = call
         _snapshot.value = snapshot
     }
+
+    internal fun audioProjection(): CallAudioProjection = CallAudioProjection(
+        isMuted = lastIsMuted,
+        audioRoute = lastAudioRoute,
+        supportedRoutes = lastSupportedRoutes,
+        bluetoothEndpoints = lastBluetoothEndpoints,
+        currentBluetoothName = lastCurrentBluetoothName,
+    )
 
     /** Pre-API-34 audio-state callback. Gives us mute + route + supported routes in one shot. */
     internal fun mergeAudioState(state: CallAudioState) {
@@ -138,6 +171,11 @@ object CallStateRepository {
         }
         // Pre-34 doesn't give us per-device BT names, so clear the friendly name when
         // it would otherwise dangle from a stale API 34+ merge.
+        lastIsMuted = state.isMuted
+        lastAudioRoute = state.route
+        lastSupportedRoutes = state.supportedRouteMask
+        lastBluetoothEndpoints = bt
+        lastCurrentBluetoothName = null
         _snapshot.update { current ->
             current?.copy(
                 isMuted = state.isMuted,
@@ -166,6 +204,8 @@ object CallStateRepository {
                     name = ep.endpointName.toString().takeIf { it.isNotBlank() } ?: "bluetooth",
                 )
             }
+        lastSupportedRoutes = mask
+        lastBluetoothEndpoints = bt
         _snapshot.update { current ->
             current?.copy(supportedRoutes = mask, bluetoothEndpoints = bt)
         }
@@ -180,6 +220,8 @@ object CallStateRepository {
         } else {
             null
         }
+        lastAudioRoute = bit
+        lastCurrentBluetoothName = btName
         _snapshot.update { current ->
             current?.copy(audioRoute = bit, currentBluetoothName = btName)
         }
@@ -187,7 +229,16 @@ object CallStateRepository {
 
     /** API 34+ mute callback (split out from CallAudioState). */
     internal fun mergeMute(isMuted: Boolean) {
+        lastIsMuted = isMuted
         _snapshot.update { current -> current?.copy(isMuted = isMuted) }
+    }
+
+    private fun resetAudioProjection() {
+        lastIsMuted = false
+        lastAudioRoute = 0
+        lastSupportedRoutes = 0
+        lastBluetoothEndpoints = emptyList()
+        lastCurrentBluetoothName = null
     }
 
     // ---- Actions invoked from the InCallScreen ----
