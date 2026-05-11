@@ -24,8 +24,9 @@ package dev.chuds.stilldialer.screening
  *   2. Block list comparison is exact (E.164-normalized).
  *   3. Rule comparison runs each rule's pattern as a Kotlin Regex against the normalized
  *      string AND the raw string, so the user can author patterns the way they think
- *      ("^800" matches both "8005551212" and "+18005551212"). Invalid regexes are
- *      swallowed — the rule simply doesn't match.
+ *      ("^\\+1800" matches E.164 toll-free handles; "^800" only matches raw handles
+ *      that arrive without a country code). Invalid regexes are swallowed — the rule
+ *      simply doesn't match.
  */
 
 import android.os.Build

@@ -182,7 +182,7 @@ screening rules:
 ```json
 {
   "rules": [
-    {"pattern": "^800", "action": "silence"},
+    {"pattern": "^\\+1800", "action": "silence"},
     {"pattern": "^\\+1900", "action": "reject"}
   ]
 }
@@ -220,9 +220,10 @@ Telecom owns audio routing. We call `setAudioRoute(ROUTE_SPEAKER)` etc., not
 the AudioManager directly. Bluetooth: let Telecom enumerate via
 `CallAudioState`.
 
-**Multi-call handling:** if a second call arrives during an active call, show
-the inbound caller in a small banner with `answer + hold current` / `decline`.
-No three-way merge UI — Telecom system UI handles it.
+**Multi-call handling:** if a second call arrives during an active call,
+foreground the ringing caller so the existing `answer` / `decline` verbs act
+on it. When that call leaves, republish the active or held call. No three-way
+merge UI — Telecom system UI handles it.
 
 ## call screening
 

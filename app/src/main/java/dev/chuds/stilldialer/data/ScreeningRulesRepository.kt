@@ -7,7 +7,7 @@ package dev.chuds.stilldialer.data
  *
  *   {
  *     "rules": [
- *       {"pattern": "^800",     "action": "silence"},
+ *       {"pattern": "^\\+1800", "action": "silence"},
  *       {"pattern": "^\\+1900", "action": "reject"}
  *     ]
  *   }

@@ -150,7 +150,7 @@ Kotlin, Jetpack Compose, AGP 9.2.1, Gradle Kotlin DSL. The repository owns every
 ```json
 {
   "rules": [
-    {"pattern": "^800",     "action": "silence"},
+    {"pattern": "^\\+1800", "action": "silence"},
     {"pattern": "^\\+1900", "action": "reject"}
   ]
 }
