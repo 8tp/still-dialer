@@ -78,9 +78,8 @@ class StillCallScreeningService : CallScreeningService() {
             return
         }
 
-        // Contact lookup — no special flags needed, but called out in SPEC because some
-        // future work (e.g. "silence unknown callers" mode) will branch here. For 0.3
-        // this is just a no-op early-return path that matches the spec's stated logic.
+        // Contact lookup — known contacts bypass the unknown-number fallthrough. There
+        // is no cloud spam database or CNAM lookup in this path.
         if (handle != null && contactResolver.displayName(handle) != null) {
             respondToCall(callDetails, CallResponse.Builder().build())
             return

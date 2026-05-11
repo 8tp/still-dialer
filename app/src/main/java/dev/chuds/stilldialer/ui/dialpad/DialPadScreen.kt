@@ -46,7 +46,8 @@ import dev.chuds.stilldialer.ui.theme.StillTypography
  *     long-press 1 fires the carrier voicemail intent (caller-supplied handler).
  *   - Footer: bordered `call` verb (text only — no phone glyph).
  *
- * No favorites carousel, no contact-search inline list yet (search arrives in 0.5).
+ * No favorites carousel. Contact search is a small inline list projected from the
+ * current digit string and capped before it can become a second contacts app.
  *
  * The whole pad is laid out with .weight(1f) on the body so the keys stretch to fill
  * the screen, regardless of device. Pixel 8a (1080×2400 @ 420dpi) reads as ~411dp wide
