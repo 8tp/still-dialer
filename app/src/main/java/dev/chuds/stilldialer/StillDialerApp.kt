@@ -43,6 +43,7 @@ import dev.chuds.stilldialer.data.DialerSettings
 import dev.chuds.stilldialer.data.FontPreset
 import dev.chuds.stilldialer.data.PreferencesRepository
 import dev.chuds.stilldialer.data.ScreeningRule
+import dev.chuds.stilldialer.data.ScreeningRulesCodec
 import dev.chuds.stilldialer.data.ScreeningRulesRepository
 import dev.chuds.stilldialer.data.SimRepository
 import dev.chuds.stilldialer.data.VoicemailCountRepository
@@ -170,6 +171,10 @@ fun StillDialerApp(
         ActivityResultContracts.RequestPermission(),
     ) { /* If denied, CallPlacer falls back to ACTION_DIAL. */ }
 
+    val phoneStateLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { /* If denied, multi-SIM picker falls back to Telecom's default SIM. */ }
+
     val roleLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
@@ -221,28 +226,11 @@ fun StillDialerApp(
                 val parsed = withContext(Dispatchers.IO) {
                     activityContext.contentResolver.openInputStream(uri)?.use { stream ->
                         val text = stream.bufferedReader().readText()
-                        text.lineSequence()
-                            .map { it.trim() }
-                            .filter { it.isNotEmpty() && !it.startsWith("#") }
-                            .mapNotNull { line ->
-                                val parts = line.split(Regex("\\s+"), limit = 2)
-                                val pattern = parts[0].takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                                val action = parts.getOrNull(1)?.lowercase()?.trim()
-                                ScreeningRule(
-                                    pattern = pattern,
-                                    action = if (action == "reject") {
-                                        dev.chuds.stilldialer.data.ScreeningAction.Reject
-                                    } else dev.chuds.stilldialer.data.ScreeningAction.Silence,
-                                )
-                            }
-                            .toList()
+                        dev.chuds.stilldialer.data.ScreeningRulesCodec.parsePlainText(text)
                     } ?: error("openInputStream returned null for $uri")
                 }
                 if (parsed.isNotEmpty()) {
-                    screeningRulesRepository.replaceAll(
-                        (screeningRulesRepository.rules.value + parsed)
-                            .distinctBy { it.pattern to it.action },
-                    )
+                    screeningRulesRepository.appendAll(parsed)
                 }
                 parsed.size
             }
@@ -253,7 +241,11 @@ fun StillDialerApp(
                 },
                 onFailure = { t ->
                     Log.w("StillDialer", "rule import failed", t)
-                    Toast.makeText(activityContext, "import failed", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        activityContext,
+                        ScreeningRulesCodec.importErrorMessage(t),
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 },
             )
         }
@@ -280,6 +272,11 @@ fun StillDialerApp(
             activityContext, Manifest.permission.CALL_PHONE,
         ) == PackageManager.PERMISSION_GRANTED
         if (!callPhoneGranted) callPhoneLauncher.launch(Manifest.permission.CALL_PHONE)
+
+        val phoneStateGranted = ContextCompat.checkSelfPermission(
+            activityContext, Manifest.permission.READ_PHONE_STATE,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!phoneStateGranted) phoneStateLauncher.launch(Manifest.permission.READ_PHONE_STATE)
     }
 
     fun requestRole() {
@@ -346,9 +343,6 @@ fun StillDialerApp(
                             if (entry.number.isNotBlank()) placeCall(entry.number)
                         },
                         onEntryLongPress = { entry -> longPressedEntry = entry },
-                        onClearAll = {
-                            scope.launch { callLogRepository.clearAll() }
-                        },
                         onBack = { route = Route.DialPad },
                     )
 
@@ -428,12 +422,16 @@ fun StillDialerApp(
                         StillAction(label = "block") {
                             if (entry.number.isNotBlank()) {
                                 scope.launch {
-                                    blockListRepository.add(entry.number)
+                                    val added = blockListRepository.add(entry.number)
+                                    if (!added) {
+                                        Toast.makeText(
+                                            activityContext,
+                                            "block failed",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
                                 }
                             }
-                        },
-                        StillAction(label = "delete entry", destructive = true) {
-                            scope.launch { callLogRepository.deleteEntry(entry.id) }
                         },
                     ),
                     onDismiss = { longPressedEntry = null },

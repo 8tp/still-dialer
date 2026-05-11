@@ -15,10 +15,8 @@ package dev.chuds.stilldialer.data
  *   emits when a call ends and CallLog.Calls + CallLog.Calls.READ both flip in quick
  *   succession. 100 ms is the value still-sms landed on after watching the same race.
  *
- * Asymmetric URI gotcha (carried forward from still-sms): AOSP content provider matchers
- * are not symmetric. CallLog.Calls.CONTENT_URI accepts query/insert/delete just fine, but
- * any update path must go through specific column-bearing selections — verify mutation
- * URIs separately when 0.3 starts marking entries as "blocked / dropped silently".
+ * This app reads the call log but does not mutate it. The manifest deliberately avoids
+ * WRITE_CALL_LOG, so UI must not expose delete/clear affordances.
  */
 
 import android.content.Context
@@ -60,20 +58,6 @@ class CallLogRepository(
 
     /** One-shot snapshot. Used by 0.4's exporter, where Flow semantics are pointless. */
     suspend fun fetch(): List<CallLogEntry> = withContext(Dispatchers.IO) { query() }
-
-    suspend fun deleteEntry(id: Long): Unit = withContext(Dispatchers.IO) {
-        runCatching {
-            resolver.delete(
-                CallLog.Calls.CONTENT_URI,
-                "${CallLog.Calls._ID} = ?",
-                arrayOf(id.toString()),
-            )
-        }
-    }
-
-    suspend fun clearAll(): Unit = withContext(Dispatchers.IO) {
-        runCatching { resolver.delete(CallLog.Calls.CONTENT_URI, null, null) }
-    }
 
     private fun <T> observeUri(uri: Uri, block: suspend () -> T): Flow<T> = callbackFlow {
         val ticks = Channel<Unit>(capacity = Channel.CONFLATED)

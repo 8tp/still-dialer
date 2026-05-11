@@ -8,14 +8,12 @@ package dev.chuds.stilldialer.data
  *
  *   {"blocked": ["+15551234567", "+15552223333"]}
  *
- * On read we normalize to E.164 via PhoneNumberUtils.normalizeNumber so the UI can show
- * what the user typed but CallScreeningService's drop-decision works against canonical
- * strings. Lands fully wired in 0.3 — exposed already because the 0.1 settings shell
- * surfaces "blocked numbers" the same way still-sms does.
+ * On read we normalize to strict E.164 (`+countrycode`) so CallScreeningService's
+ * drop-decision works as an exact canonical set lookup. We deliberately do not infer
+ * country codes from national numbers.
  */
 
 import android.content.Context
-import android.telephony.PhoneNumberUtils
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,35 +23,43 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-class BlockListRepository(context: Context) {
+class BlockListRepository private constructor(
+    private val file: File,
+) {
 
-    private val file: File = File(context.applicationContext.filesDir, "blocked.json")
+    constructor(context: Context) : this(File(context.applicationContext.filesDir, "blocked.json"))
+    internal constructor(filesRoot: File, marker: Unit = Unit) : this(File(filesRoot, "blocked.json"))
+
+    private val diskLock = lockFor(file)
     private val _state = MutableStateFlow<Set<String>>(emptySet())
     val blocked: StateFlow<Set<String>> = _state.asStateFlow()
 
     init {
-        // Cheap (a few hundred bytes of JSON), but we still hop off the constructor's
-        // thread so the call site — usually a Compose setContent on the main thread —
-        // never blocks on disk. Editor screens collect the StateFlow, so the disk
-        // contents land on the next recomposition (sub-millisecond in practice).
+        // Cheap (a few hundred bytes of JSON), and intentionally loaded before writes are
+        // allowed so a quick editor add cannot overwrite an existing on-disk block list.
         // CallScreeningService doesn't depend on this — it explicitly calls
         // freshFromDisk() on every onScreenCall, which is synchronous on its binder
         // thread.
-        Thread { loadFromDisk() }.start()
+        loadFromDisk()
     }
 
-    suspend fun add(rawAddress: String) = withContext(Dispatchers.IO) {
-        val n = normalize(rawAddress) ?: return@withContext
-        val updated = _state.value + n
-        _state.value = updated
-        write(updated)
+    suspend fun add(rawAddress: String): Boolean = withContext(Dispatchers.IO) {
+        val n = normalize(rawAddress) ?: return@withContext false
+        synchronized(diskLock) {
+            val updated = readFromDisk() + n
+            _state.value = updated
+            write(updated)
+            true
+        }
     }
 
     suspend fun remove(rawAddress: String) = withContext(Dispatchers.IO) {
         val n = normalize(rawAddress) ?: return@withContext
-        val updated = _state.value - n
-        _state.value = updated
-        write(updated)
+        synchronized(diskLock) {
+            val updated = readFromDisk() - n
+            _state.value = updated
+            write(updated)
+        }
     }
 
     /** Hot-path check for CallScreeningService. */
@@ -76,11 +82,14 @@ class BlockListRepository(context: Context) {
     fun snapshot(): Set<String> = _state.value
 
     private fun loadFromDisk() {
-        if (!file.exists()) {
-            _state.value = emptySet()
-            return
+        synchronized(diskLock) {
+            _state.value = readFromDisk()
         }
-        runCatching {
+    }
+
+    private fun readFromDisk(): Set<String> {
+        if (!file.exists()) return emptySet()
+        return runCatching {
             val text = file.readText()
             if (text.isBlank()) return@runCatching emptySet<String>()
             val arr = JSONObject(text).optJSONArray("blocked") ?: JSONArray()
@@ -90,8 +99,7 @@ class BlockListRepository(context: Context) {
                     normalize(raw)?.let { add(it) }
                 }
             }
-        }.onSuccess { set -> _state.value = set }
-            .onFailure { _state.value = emptySet() }
+        }.getOrDefault(emptySet())
     }
 
     private fun write(values: Set<String>) {
@@ -102,8 +110,16 @@ class BlockListRepository(context: Context) {
     }
 
     private fun normalize(raw: String): String? {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return null
-        return PhoneNumberUtils.normalizeNumber(trimmed) ?: trimmed
+        return NumberNormalizer.normalize(raw)
+    }
+
+    companion object {
+        private val locks = mutableMapOf<String, Any>()
+
+        @Synchronized
+        private fun lockFor(file: File): Any {
+            val key = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+            return locks.getOrPut(key) { Any() }
+        }
     }
 }

@@ -44,8 +44,6 @@ import dev.chuds.stilldialer.ui.theme.StillTypography
  *     duration. Monospace for the direction glyph so it stays aligned.
  *   - Long-press fires the action sheet (handled by the parent route — we just hand
  *     up the entry).
- *   - Footer "clear log" verb (overflow per SPEC; rendered inline for 0.1 since we
- *     don't yet have an overflow surface).
  */
 @Composable
 fun CallLogScreen(
@@ -53,7 +51,6 @@ fun CallLogScreen(
     settings: DialerSettings,
     onEntryClick: (CallLogEntry) -> Unit,
     onEntryLongPress: (CallLogEntry) -> Unit,
-    onClearAll: () -> Unit,
     onBack: () -> Unit,
 ) {
     Box(
@@ -85,7 +82,7 @@ fun CallLogScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = 80.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
                     items(entries, key = { it.id }) { entry ->
                         CallLogRow(
@@ -100,22 +97,6 @@ fun CallLogScreen(
             }
         }
 
-        if (entries.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(StillColors.OledBlack)
-                    .padding(bottom = 16.dp, top = 8.dp),
-            ) {
-                StillVerb(
-                    label = "clear log",
-                    bordered = true,
-                    onClick = onClearAll,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            }
-        }
     }
 }
 

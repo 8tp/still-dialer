@@ -16,8 +16,8 @@
                          write the call log directly, so WRITE_CALL_LOG isn't needed.
     - READ_CONTACTS:     resolve numbers → display names from ContactsContract.
     - READ_PHONE_STATE:  multi-SIM detection, in-call state for UI.
-    - MANAGE_OWN_CALLS:  required for InCallService (lands in 0.2).
-    - ANSWER_PHONE_CALLS: API 26+, accept calls from the in-call UI (lands in 0.2).
+    - MANAGE_OWN_CALLS:  required for the default-dialer InCallService.
+    - ANSWER_PHONE_CALLS: API 26+, accept calls from the in-call UI.
     - POST_NOTIFICATIONS: Android 13+, incoming-call heads-up + ongoing-call sticky.
 
     To be eligible for RoleManager.ROLE_DIALER, the app must declare all four manifest
@@ -29,8 +29,8 @@
     Missing any one of the four causes RoleManager to silently refuse the role with no
     log line — verified the same trap in still-sms (4 entries needed there for ROLE_SMS).
 
-    The InCallService + CallScreeningService skeletons are present from 0.1 so the role
-    request works; their full callback wiring lands in 0.2 and 0.3 respectively.
+    The InCallService and CallScreeningService are both wired; keeping both manifest
+    entries present is required for the role request and for the in-call/screening lanes.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -41,6 +41,8 @@
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <application
         android:allowBackup="false"
@@ -121,10 +123,8 @@
             </intent-filter>
         </service>
 
-        <!-- (4) CallScreeningService. Required for the dialer role even before we
-             implement any rules — RoleManager refuses the role without it. The
-             onScreenCall callback no-ops in 0.1 (returns the default "allow" response);
-             block list + regex rules land in 0.3. -->
+        <!-- (4) CallScreeningService. Required for the dialer role, and the surface that
+             applies the local block list and plaintext screening rules. -->
         <service
             android:name=".screening.StillCallScreeningService"
             android:permission="android.permission.BIND_SCREENING_SERVICE"

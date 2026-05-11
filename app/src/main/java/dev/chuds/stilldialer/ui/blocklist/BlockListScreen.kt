@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
+import dev.chuds.stilldialer.data.NumberNormalizer
 import dev.chuds.stilldialer.ui.components.StillDivider
 import dev.chuds.stilldialer.ui.components.StillVerb
 import dev.chuds.stilldialer.ui.theme.StillColors
@@ -43,6 +44,7 @@ fun BlockListScreen(
     onBack: () -> Unit,
 ) {
     var entry by rememberSaveable { mutableStateOf("") }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
 
     Box(
         modifier = Modifier
@@ -76,7 +78,10 @@ fun BlockListScreen(
             ) {
                 BasicTextField(
                     value = entry,
-                    onValueChange = { entry = it },
+                    onValueChange = {
+                        entry = it
+                        error = null
+                    },
                     singleLine = true,
                     textStyle = StillTypography.Body.copy(color = StillColors.SoftWhite),
                     cursorBrush = SolidColor(StillColors.SoftWhite),
@@ -86,11 +91,25 @@ fun BlockListScreen(
                     label = "add",
                     onClick = {
                         if (entry.isNotBlank()) {
-                            onAdd(entry.trim())
-                            entry = ""
+                            val normalized = NumberNormalizer.normalize(entry.trim())
+                            if (normalized == null) {
+                                error = "use +countrycode"
+                            } else {
+                                onAdd(normalized)
+                                entry = ""
+                                error = null
+                            }
                         }
                     },
                     enabled = entry.isNotBlank(),
+                )
+            }
+            error?.let { message ->
+                Text(
+                    text = message,
+                    style = StillTypography.Caption,
+                    color = StillColors.MutedWhite,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
             StillDivider()

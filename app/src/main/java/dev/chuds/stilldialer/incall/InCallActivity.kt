@@ -32,6 +32,8 @@ import dev.chuds.stilldialer.ui.theme.LocalHaptics
 import dev.chuds.stilldialer.ui.theme.LocalStillTypography
 import dev.chuds.stilldialer.ui.theme.StillTheme
 import dev.chuds.stilldialer.ui.theme.stillTypographyFor
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -93,9 +95,19 @@ class InCallActivity : ComponentActivity() {
         // When the snapshot drops to null (the service cleared it after the call
         // ended), close ourselves so the user lands back on the dial pad / launcher.
         lifecycleScope.launch {
-            CallStateRepository.snapshot.collect { snap ->
-                val terminal = snap == null ||
-                    snap.state == InCallState.Disconnected ||
+            var sawCallState = false
+            CallStateRepository.snapshot.collectLatest { snap ->
+                if (snap == null) {
+                    if (sawCallState) {
+                        finishAndRemoveTask()
+                    } else {
+                        delay(1_500L)
+                        if (CallStateRepository.snapshot.value == null) finishAndRemoveTask()
+                    }
+                    return@collectLatest
+                }
+                sawCallState = true
+                val terminal = snap.state == InCallState.Disconnected ||
                     snap.state == InCallState.Disconnecting
                 if (terminal) finishAndRemoveTask()
             }

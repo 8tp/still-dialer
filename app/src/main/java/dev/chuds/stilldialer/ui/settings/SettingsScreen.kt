@@ -26,9 +26,8 @@ import dev.chuds.stilldialer.ui.theme.StillTypography
 /**
  * Settings shell.
  *
- * 0.1 ships a minimal three-row version (font preset, 24-hour timestamps, haptic
- * feedback). 0.3 adds "screening rules" + "blocked numbers" rows. 0.4 adds "export
- * call log" + multi-SIM picker.
+ * Keeps the default-dialer prompt, display preferences, haptics, block list,
+ * screening rules, and call-log export in one quiet list.
  */
 @Composable
 fun SettingsScreen(
