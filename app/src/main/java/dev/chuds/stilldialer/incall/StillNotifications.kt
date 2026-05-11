@@ -77,7 +77,7 @@ object StillNotifications {
         val answer = actionPendingIntent(context, InCallActionReceiver.ACTION_ANSWER, 1)
         val decline = actionPendingIntent(context, InCallActionReceiver.ACTION_DECLINE, 2)
         return NotificationCompat.Builder(context, CHANNEL_INCOMING)
-            .setSmallIcon(R.drawable.ic_still_dialer_launcher)
+            .setSmallIcon(R.drawable.ic_still_dialer_notification)
             .setContentTitle(displayName)
             .setContentText(number ?: "incoming call")
             .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -107,7 +107,7 @@ object StillNotifications {
             else -> "in call"
         }
         return NotificationCompat.Builder(context, CHANNEL_ONGOING)
-            .setSmallIcon(R.drawable.ic_still_dialer_launcher)
+            .setSmallIcon(R.drawable.ic_still_dialer_notification)
             .setContentTitle(displayName)
             .setContentText(stateLabel + (number?.let { " — $it" } ?: ""))
             .setCategory(NotificationCompat.CATEGORY_CALL)

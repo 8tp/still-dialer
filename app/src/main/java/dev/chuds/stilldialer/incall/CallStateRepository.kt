@@ -55,7 +55,27 @@ data class InCallSnapshot(
     val isMuted: Boolean,
     val audioRoute: Int,             // CallAudioState.ROUTE_* (or 0 if unknown)
     val supportedRoutes: Int,        // bitmask of CallAudioState.ROUTE_*
+    val bluetoothEndpoints: List<BluetoothEndpoint> = emptyList(),
+    // Friendly name of the active bluetooth device when audio is routed there
+    // (API 34+ only — pre-34 Telecom does not expose per-device names). Null on every
+    // other route. Surfaced under the duration as part of the "on bluetooth · <name>"
+    // status line so the user knows where the audio is actually going.
+    val currentBluetoothName: String? = null,
 )
+
+/**
+ * A bluetooth audio destination available to route the active call to. The picker shown
+ * on long-press of the speaker pill lists these by `name` and reports back the
+ * `identifier` so the repository can pick the right `CallEndpoint` (API 34+) or fall
+ * back to the legacy `ROUTE_BLUETOOTH` bit (pre-34, where Telecom does not expose
+ * per-device names through CallAudioState).
+ */
+data class BluetoothEndpoint(val identifier: String, val name: String) {
+    companion object {
+        /** Sentinel used on pre-34 where Telecom only knows "some bluetooth route exists". */
+        const val LEGACY_IDENTIFIER = "legacy-bluetooth"
+    }
+}
 
 object CallStateRepository {
 
@@ -100,11 +120,23 @@ object CallStateRepository {
 
     /** Pre-API-34 audio-state callback. Gives us mute + route + supported routes in one shot. */
     internal fun mergeAudioState(state: CallAudioState) {
+        @Suppress("DEPRECATION")
+        val bt = if ((state.supportedRouteMask and CallAudioState.ROUTE_BLUETOOTH) != 0) {
+            // Pre-34 Telecom only tells us "a bluetooth route exists" — no per-device
+            // names. Surface a single generic row so the long-press picker still works.
+            listOf(BluetoothEndpoint(BluetoothEndpoint.LEGACY_IDENTIFIER, "bluetooth"))
+        } else {
+            emptyList()
+        }
+        // Pre-34 doesn't give us per-device BT names, so clear the friendly name when
+        // it would otherwise dangle from a stale API 34+ merge.
         _snapshot.update { current ->
             current?.copy(
                 isMuted = state.isMuted,
                 audioRoute = state.route,
                 supportedRoutes = state.supportedRouteMask,
+                bluetoothEndpoints = bt,
+                currentBluetoothName = null,
             )
         }
     }
@@ -112,19 +144,37 @@ object CallStateRepository {
     /**
      * API 34+ available-endpoints callback. We translate to the legacy ROUTE_* bitmask
      * so InCallScreen's existing speaker check (`audioRoute and ROUTE_SPEAKER`) keeps
-     * working without touching the UI layer.
+     * working without touching the UI layer, and also project the bluetooth endpoints
+     * (with their device names) into the snapshot for the long-press picker.
      */
     internal fun mergeAvailableEndpoints(endpoints: List<CallEndpoint>) {
         availableEndpoints = endpoints
         val mask = endpoints.fold(0) { acc, ep -> acc or endpointTypeToRouteBit(ep.endpointType) }
-        _snapshot.update { current -> current?.copy(supportedRoutes = mask) }
+        val bt = endpoints
+            .filter { it.endpointType == CallEndpoint.TYPE_BLUETOOTH }
+            .map { ep ->
+                BluetoothEndpoint(
+                    identifier = ep.identifier.toString(),
+                    name = ep.endpointName.toString().takeIf { it.isNotBlank() } ?: "bluetooth",
+                )
+            }
+        _snapshot.update { current ->
+            current?.copy(supportedRoutes = mask, bluetoothEndpoints = bt)
+        }
     }
 
     /** API 34+ current-endpoint callback. */
     internal fun mergeCurrentEndpoint(endpoint: CallEndpoint) {
         currentEndpoint = endpoint
         val bit = endpointTypeToRouteBit(endpoint.endpointType)
-        _snapshot.update { current -> current?.copy(audioRoute = bit) }
+        val btName = if (endpoint.endpointType == CallEndpoint.TYPE_BLUETOOTH) {
+            endpoint.endpointName.toString().takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        _snapshot.update { current ->
+            current?.copy(audioRoute = bit, currentBluetoothName = btName)
+        }
     }
 
     /** API 34+ mute callback (split out from CallAudioState). */
@@ -199,6 +249,43 @@ object CallStateRepository {
         val target = if (on) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_EARPIECE
         @Suppress("DEPRECATION")
         service.setAudioRoute(target)
+    }
+
+    /**
+     * Route the call to a specific bluetooth endpoint. On API 34+ we look up the
+     * matching `CallEndpoint` by its stringified identifier so devices with the same
+     * display name (two pairs of the same earbuds) still resolve uniquely. On pre-34,
+     * or if the picker passes the legacy sentinel, we fall back to `setAudioRoute`
+     * with the `ROUTE_BLUETOOTH` bit — Telecom picks whichever bluetooth device the
+     * audio framework considers active.
+     */
+    fun setRouteToBluetooth(identifier: String) {
+        val service = serviceRef?.get() ?: return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            identifier != BluetoothEndpoint.LEGACY_IDENTIFIER
+        ) {
+            val endpoint = availableEndpoints.firstOrNull {
+                it.endpointType == CallEndpoint.TYPE_BLUETOOTH &&
+                    it.identifier.toString() == identifier
+            }
+            if (endpoint != null) {
+                runCatching {
+                    service.requestCallEndpointChange(
+                        endpoint,
+                        endpointExecutor,
+                        object : OutcomeReceiver<Void, CallEndpointException> {
+                            override fun onResult(result: Void?) = Unit
+                            override fun onError(error: CallEndpointException) = Unit
+                        },
+                    )
+                }
+                return
+            }
+        }
+
+        @Suppress("DEPRECATION")
+        service.setAudioRoute(CallAudioState.ROUTE_BLUETOOTH)
     }
 
     fun playDtmf(char: Char) {

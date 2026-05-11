@@ -68,6 +68,8 @@ import androidx.compose.ui.unit.dp
 import dev.chuds.stilldialer.incall.CallStateRepository
 import dev.chuds.stilldialer.incall.InCallSnapshot
 import dev.chuds.stilldialer.incall.InCallState
+import dev.chuds.stilldialer.ui.components.StillAction
+import dev.chuds.stilldialer.ui.components.StillActionSheet
 import dev.chuds.stilldialer.ui.components.StillDivider
 import dev.chuds.stilldialer.ui.components.StillVerb
 import dev.chuds.stilldialer.ui.theme.StillColors
@@ -174,6 +176,8 @@ private fun SubLine(snapshot: InCallSnapshot) {
         it != snapshot.displayName
     }
 
+    val routeStatus = audioRouteStatus(snapshot)
+
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -205,6 +209,34 @@ private fun SubLine(snapshot: InCallSnapshot) {
                     .padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
+        // Audio-route status line — only when the route isn't the default earpiece.
+        // Tells the user where the call audio is actually going when it's somewhere
+        // less obvious (speaker, bluetooth headset, wired headset). Pinned just under
+        // the duration so it reads as another piece of "what is true right now,"
+        // alongside the running clock.
+        if (routeStatus != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = routeStatus,
+                style = StillTypography.Caption,
+                color = StillColors.MutedWhite,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+private fun audioRouteStatus(snapshot: InCallSnapshot): String? {
+    val route = snapshot.audioRoute
+    return when {
+        (route and CallAudioState.ROUTE_SPEAKER) != 0 -> "on speaker"
+        (route and CallAudioState.ROUTE_BLUETOOTH) != 0 -> {
+            val name = snapshot.currentBluetoothName?.takeIf { it.isNotBlank() }
+            if (name != null) "on bluetooth · $name" else "on bluetooth"
+        }
+        @Suppress("DEPRECATION")
+        (route and CallAudioState.ROUTE_WIRED_HEADSET) != 0 -> "on wired headset"
+        else -> null
     }
 }
 
@@ -294,11 +326,18 @@ private fun HoldingActions() {
 @Composable
 private fun ActiveActions(snapshot: InCallSnapshot, onOpenKeypad: () -> Unit) {
     val speakerOn = (snapshot.audioRoute and CallAudioState.ROUTE_SPEAKER) != 0
+    var routeSheetOpen by remember { mutableStateOf(false) }
+
     // Conventional in-call layout: row of three audio-route pills (mute / keypad /
     // speaker), then an emphasized hang-up pill below. Each pill is a 64dp rounded
     // hairline rectangle with a 24dp glyph stacked over the lowercase label — same
     // lexicon as the rest of the family, just denser in this surface where the user
     // wants thumb targets at a glance.
+    //
+    // The speaker pill is a stateful switch: tap toggles speaker on/off (`active`
+    // flips its fill so the current state reads at a glance), long-press surfaces a
+    // bluetooth picker — but only when bluetooth devices are actually available, so
+    // the long-press is invisible in the common single-handset case.
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -311,7 +350,8 @@ private fun ActiveActions(snapshot: InCallSnapshot, onOpenKeypad: () -> Unit) {
         ) {
             IconPill(
                 icon = if (snapshot.isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                label = if (snapshot.isMuted) "unmute" else "mute",
+                label = "mute",
+                subLabel = if (snapshot.isMuted) "on" else "off",
                 onClick = { CallStateRepository.toggleMute() },
                 active = snapshot.isMuted,
             )
@@ -322,8 +362,12 @@ private fun ActiveActions(snapshot: InCallSnapshot, onOpenKeypad: () -> Unit) {
             )
             IconPill(
                 icon = if (speakerOn) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
-                label = if (speakerOn) "earpiece" else "speaker",
+                label = "speaker",
+                subLabel = if (speakerOn) "on" else "off",
                 onClick = { CallStateRepository.setSpeaker(!speakerOn) },
+                onLongClick = if (snapshot.bluetoothEndpoints.isNotEmpty()) {
+                    { routeSheetOpen = true }
+                } else null,
                 active = speakerOn,
             )
         }
@@ -332,6 +376,19 @@ private fun ActiveActions(snapshot: InCallSnapshot, onOpenKeypad: () -> Unit) {
             label = "hang up",
             onClick = { CallStateRepository.hangUp() },
             emphasized = true,
+        )
+    }
+
+    if (routeSheetOpen) {
+        StillActionSheet(
+            title = "route to",
+            actions = snapshot.bluetoothEndpoints.map { endpoint ->
+                StillAction(
+                    label = endpoint.name,
+                    onClick = { CallStateRepository.setRouteToBluetooth(endpoint.identifier) },
+                )
+            },
+            onDismiss = { routeSheetOpen = false },
         )
     }
 }
@@ -346,6 +403,7 @@ private fun ActiveActions(snapshot: InCallSnapshot, onOpenKeypad: () -> Unit) {
  * for toggleable controls (mute when muted, speaker when on speaker) so the current
  * state reads at a glance.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IconPill(
     icon: ImageVector,
@@ -353,23 +411,40 @@ private fun IconPill(
     onClick: () -> Unit,
     emphasized: Boolean = false,
     active: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+    subLabel: String? = null,
 ) {
     val source = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(20.dp)
     val width = if (emphasized) 168.dp else 96.dp
+    // Emphasized pills (hang up / answer / decline) don't carry state, so their
+    // shorter content stack fits in the original 72dp. Compact pills always reserve
+    // room for a sub-label slot so toggleable pills (mute, speaker) can surface
+    // "on" / "off" without resizing relative to their non-toggle neighbor (keypad).
+    val pillHeight = if (emphasized) 72.dp else 96.dp
     val tint = if (active || emphasized) StillColors.SoftWhite else StillColors.MutedWhite
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            interactionSource = source,
+            indication = null,
+            onClick = onClick,
+            onLongClick = onLongClick,
+        )
+    } else {
+        Modifier.clickable(
+            interactionSource = source,
+            indication = null,
+            onClick = onClick,
+        )
+    }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = Modifier
             .width(width)
-            .height(72.dp)
+            .height(pillHeight)
             .border(1.dp, StillColors.Hairline, shape)
-            .clickable(
-                interactionSource = source,
-                indication = null,
-                onClick = onClick,
-            )
+            .then(clickModifier)
             .padding(vertical = 10.dp),
     ) {
         Icon(
@@ -385,6 +460,22 @@ private fun IconPill(
             color = tint,
             textAlign = TextAlign.Center,
         )
+        // Compact pills always reserve a sub-label line — `subLabel` text when the
+        // pill carries state (mute/speaker), transparent placeholder otherwise. This
+        // keeps icons and main labels aligned across the three-pill row even though
+        // only two of them surface "on" / "off".
+        if (!emphasized) {
+            Text(
+                text = subLabel ?: " ",
+                style = StillTypography.Caption,
+                color = when {
+                    subLabel == null -> androidx.compose.ui.graphics.Color.Transparent
+                    active -> StillColors.SoftWhite
+                    else -> StillColors.Gray
+                },
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
